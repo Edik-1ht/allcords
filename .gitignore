@@ -6,7 +6,7 @@
 !/README.md
 !/LISEZ-MOI.txt
 !/TUTO-MISES-A-JOUR.md
-!/PANEL-OWNERS.md
+
 !/build.ps1
 !/rust/
 !/tools/
@@ -24,6 +24,11 @@
 # website: page and images, not the released programs
 /allcords-site/allcords/
 /allcords-site/_redirects
+
+# founder panel: private, shared only as a zip with the other owners
+/rust/src/bin/allcords-panel.rs
+/rust/src/panel.html
+/PANEL-OWNERS.md
 
 # never: keys, binaries, local data
 *signing-key*
