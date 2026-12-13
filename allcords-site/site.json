@@ -1,7 +1,7 @@
 {
   "announcement": {
     "enabled": true,
-    "link": "#plugins",
-    "text": "New: public plugins for Allcords are here."
+    "link": "#download",
+    "text": "Allcords 3.12.8: turn plugins on and off, then restart Discord once."
   }
 }
