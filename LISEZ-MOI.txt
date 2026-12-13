@@ -1,0 +1,56 @@
+Allcords pour Windows
+====================
+
+1. Double-cliquez sur Allcords.exe à la racine du dossier Allcords.
+2. Cliquez sur « + », puis connectez-vous sur la page officielle de Discord
+   avec votre adresse e-mail et votre mot de passe, ou par code QR.
+   Allcords utilise le nom affiché dans Discord pour nommer le nouveau profil
+   quand il peut le lire. Vous pouvez aussi le renommer depuis « Gérer ».
+3. Cliquez sur l'avatar d'un profil dans le rail de gauche pour retrouver sa session.
+   La photo de profil Discord apparaît après l'ouverture du compte. Une initiale
+   reste visible tant que la photo n'est pas disponible.
+   Le nom d'utilisateur Discord (@pseudo) se synchronise au même moment
+   et peut être retrouvé dans le sélecteur de profils.
+   Les comptes sont classés par longueur du nom d'utilisateur (3, 4, 5
+   caractères, puis les autres) et par ordre alphabétique.
+   Le bouton « Changer de compte » ou Ctrl+Maj+K ouvre le sélecteur. Saisissez quelques
+   lettres, utilisez les flèches pour choisir, puis appuyez sur Entrée.
+
+Allcords affiche le site officiel discord.com et permet d’enregistrer
+jusqu’à 30 profils locaux. Chaque profil possède ses propres cookies et ses
+propres données de navigation. Allcords est une application indépendante.
+
+Dans « Gérer le profil », « Fermer le profil » libère l’onglet et conserve
+la connexion. « Supprimer le profil » efface ses données de navigation et
+de connexion locales. Le compte Discord lui-même reste disponible.
+
+Allcords libère automatiquement les vues Discord inactives sans effacer les
+sessions. Les appels, les captures et la lecture audio restent ouverts.
+Un profil mis en veille se recharge au prochain accès. Ses notifications
+reprennent quand vous le rouvrez.
+
+Menu « Gérer » → « Audio stéréo » : privilégie une entrée micro à deux canaux
+sans les filtres WebRTC qui peuvent ramener la capture en mono. Si le micro ne
+peut fournir deux canaux, Allcords garde les paramètres habituels. Le réglage
+est enregistré par profil. Quittez puis rejoignez le vocal pour renégocier
+l’audio. Le menu « Gérer » indique les canaux détectés à l’entrée du micro.
+
+Allcords 3 utilise une interface de gestion des profils native Windows en Rust.
+Les pages Discord et les appels utilisent Microsoft Edge WebView2 Runtime.
+Les profils et sessions des versions précédentes sont repris.
+
+Le partage natif (bêta) utilise Windows Graphics Capture. Choisissez un écran
+ou une fenêtre, puis cliquez sur Partager. Ce mode expérimental transmet
+la vidéo uniquement, avec des réglages de 480p, 720p ou 1080p et 15, 30 ou 60 images par seconde (selon les performances du PC).
+Pendant un partage natif, utilise « Changer de stream » dans Discord pour sélectionner une nouvelle source. Annuler le sélecteur conserve le flux existant.
+Pour partager le son, choisissez « Standard (avec audio) » et relancez
+le partage dans Discord. Le menu « Gérer » permet de réactiver le mode natif. Le mode standard reste actif pour le profil pendant la session en cours ; au redémarrage, le mode natif est réactivé automatiquement. Les aperçus sont locaux et temporaires. Les demandes de microphone et de caméra disposent de fenêtres natives, avec décision explicite et mémorisation facultative par profil.
+WebView2 est déjà présent sur la plupart des PC Windows.
+Téléchargement officiel si nécessaire :
+https://developer.microsoft.com/microsoft-edge/webview2/
+
+Les données locales d’Allcords se trouvent dans %LOCALAPPDATA%\Allcords.
+Allcords.exe contient l'interface et se lance directement.
+Pour recompiler, utilisez build.ps1 avec Rust, Cargo et les outils de compilation MSVC.
+Le code de la version actuelle et son manifeste Cargo sont dans rust.
+Le dossier src contient le code de l'ancienne version WPF.

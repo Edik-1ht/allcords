@@ -1,0 +1,26 @@
+Allcords
+Copyright (C) 2026 Solo and Allcords contributors
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See the LICENSE file.
+
+Allcords bundles a modified build of the following GPL-3.0-or-later projects
+(rust/src/vencord/browser.js and browser.css):
+
+  Nightcord  https://source.nightcord.st/nightcord/nightcord
+             commit d3cca3fdf55b0e26522ac8f9d5a8f1e0f8759bb2 (v1.32.4)
+  Equicord   https://github.com/Equicord/Equicord   (Nightcord is a fork of Equicord)
+  Vencord    https://github.com/Vendicated/Vencord  (Equicord is based on Vencord)
+
+Changes made to that build are listed in tools/patches-nightcord.json and are
+applied by tools/build_nightcord.py: rebranding, removed plugins (mass DMs,
+token import, server cloning, spam tools, Nitro/screen-share limit bypasses)
+and Allcords integration. Plugin author credits are kept unchanged.
+
+Rust crates used by Allcords are listed in rust/Cargo.lock and are covered by
+their own licenses.
+
+Allcords is an independent project. It is not affiliated with or endorsed by
+Discord Inc., Nightcord, Equicord or Vencord.

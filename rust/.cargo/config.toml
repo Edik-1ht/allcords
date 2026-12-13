@@ -1,0 +1,4 @@
+# Runtime C intégré à l'exe : Allcords.exe démarre sur n'importe quel Windows,
+# même sans « Microsoft Visual C++ Redistributable » installé.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

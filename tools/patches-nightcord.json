@@ -1,0 +1,224 @@
+{
+  "engine": "Nightcord web (extension Chrome)",
+  "credits": "Nightcord (https://source.nightcord.st/nightcord/nightcord), fork d'Equicord, lui-même basé sur Vencord. GPL-3.0-or-later.",
+  "source": {
+    "version": "v1.32.4",
+    "zip": "https://source.nightcord.st/nightcord/nightcord/releases/download/v1.32.4/extension-chrome.zip",
+    "sha256": "4fca61531bfa6d21eef8e7b322979ab6903dd9d2913133900cfbcd03c7c00f9a",
+    "js": "dist/Equicord.js",
+    "css": "dist/Equicord.css"
+  },
+  "remove_plugins": [
+    {
+      "name": "MassDM",
+      "folder": "massDM",
+      "why": "envoi de masse aux amis en contournant la limite anti-spam"
+    },
+    {
+      "name": "TokenImporter",
+      "folder": "tokenImporter",
+      "why": "importe, vérifie et utilise des jetons Discord (scan des installations locales)"
+    },
+    {
+      "name": "ServerCloner",
+      "folder": "serverCloner",
+      "why": "clone un serveur entier"
+    },
+    {
+      "name": "DMBomb",
+      "folder": "DMBomb",
+      "why": "DM à tous les membres d'un serveur, avec rotation de plusieurs jetons"
+    },
+    {
+      "name": "FloodPanel",
+      "folder": "floodPanel",
+      "why": "inonde un salon de messages"
+    },
+    {
+      "name": "WebScreenShare",
+      "folder": "webScreenShare.browser",
+      "why": "force le stream en 4K / 120 fps / 8 Mb/s au-delà des limites Discord (Nitro) et entre en conflit avec le partage natif d'Allcords"
+    },
+    {
+      "name": "WebScreenShareFixes",
+      "folder": "webScreenShareFixes.web",
+      "why": "supprime la limite de débit du partage d'écran de Discord"
+    },
+    {
+      "name": "LimitlessScreenshare",
+      "folder": "limitlessScreenshare",
+      "init_calls": 2,
+      "why": "débloque des réglages de stream que Discord réserve à Nitro",
+      "drop_modules": [
+        "ije",
+        "b$"
+      ]
+    },
+    {
+      "name": "FakeNitro",
+      "folder": "fakeNitro",
+      "why": "contourne Nitro (émojis et autocollants réservés, thèmes, qualité de stream)"
+    },
+    {
+      "name": "FakeNitro",
+      "folder": "unlockEmoji",
+      "why": "contourne Nitro (émojis et autocollants réservés, thèmes, qualité de stream) (copie Nightcord)"
+    }
+  ],
+  "must_drop": [
+    "Paste your Discord tokens here",
+    "scan local Discord installations for tokens",
+    "anti-rate-limit delay",
+    "Clone an entire server",
+    "Mass DM",
+    "nightcord-token-importer",
+    "Multi-Account Rotation",
+    "Send a flood of messages",
+    "dmbomb-btn",
+    "\"Nightcord Settings\"",
+    "{label:\"Nightcord\",value:3}",
+    "NIGHTCORD PLUGINS",
+    "source.nightcord.st/assets/img/logo.svg",
+    "key:\"nightcord_customization\",title",
+    "key:\"nightcord_sync\",title",
+    "text:\"Contribute\"",
+    "Ckt=[{id:\"1539701501679894678\"",
+    "getGoliveMaxQuality",
+    "x-google-max-bitrate=80000"
+  ],
+  "patches": [
+    {
+      "note": "CSS : l'extension la fournit par une URL chrome-extension://, Allcords l'injecte lui-même",
+      "old": "getRendererCss:async()=>(await Dwe,fetch(OV).then(e=>e.text()))",
+      "new": "getRendererCss:async()=>\"\"",
+      "all": false
+    },
+    {
+      "note": "Palette de commandes",
+      "old": "title:\"Open Equicord Settings\"",
+      "new": "title:\"Open Allcords Settings\"",
+      "all": true
+    },
+    {
+      "note": "Plugins indispensables",
+      "old": "This plugin is required for Equicord to function.",
+      "new": "This plugin is required for Allcords to function.",
+      "all": true
+    },
+    {
+      "note": "Onglet Customization retiré (demande de l'utilisateur)",
+      "old": "n({key:\"nightcord_customization\",title:\"Customization\",Component:$re,Icon:H3e})",
+      "new": "!1",
+      "all": false
+    },
+    {
+      "note": "Onglet Synchronization retiré (demande de l'utilisateur)",
+      "old": "n({key:\"nightcord_sync\",title:\"Synchronization\",panelTitle:\"Allcords Sync\",Component:i_,Icon:ree})",
+      "new": "!1",
+      "all": false
+    },
+    {
+      "note": "Open Folder : ouvre le dossier des plugins Allcords (le créé s'il manque)",
+      "old": "function T3(){VencordNative?.userplugins?.openFolder&&VencordNative.userplugins.openFolder()}",
+      "new": "function T3(){window.AllcordsPluginsFolder&&window.AllcordsPluginsFolder.open()}",
+      "all": false
+    },
+    {
+      "note": "Bouton Vérifier (en-tête de User Plugins)",
+      "old": "o(j,{size:\"small\",variant:\"secondary\",onClick:()=>T3()},\"Open Folder\"),",
+      "new": "o(j,{size:\"small\",variant:\"secondary\",onClick:()=>{window.AllcordsPluginsFolder?window.AllcordsPluginsFolder.check().then(s=>F(s===\"present\"?\"Dossier des plugins présent : rien à faire.\":s===\"created\"?\"Dossier des plugins créé.\":\"Impossible de créer le dossier des plugins.\",s===\"error\"?C.Type.FAILURE:C.Type.SUCCESS),()=>F(\"Vérification impossible.\",C.Type.FAILURE)):F(\"Vérification impossible.\",C.Type.FAILURE)}},\"Vérifier\"),o(j,{size:\"small\",variant:\"secondary\",onClick:()=>T3()},\"Open Folder\"),",
+      "all": false
+    },
+    {
+      "note": "Bouton Vérifier (liste vide)",
+      "old": "o(j,{size:j.Sizes.MEDIUM,color:j.Colors.BRAND,onClick:()=>T3()},\"Open Folder\")",
+      "new": "o(\"div\",{style:{display:\"flex\",gap:8,justifyContent:\"center\"}},o(j,{size:j.Sizes.MEDIUM,variant:\"secondary\",onClick:()=>{window.AllcordsPluginsFolder?window.AllcordsPluginsFolder.check().then(s=>F(s===\"present\"?\"Dossier des plugins présent : rien à faire.\":s===\"created\"?\"Dossier des plugins créé.\":\"Impossible de créer le dossier des plugins.\",s===\"error\"?C.Type.FAILURE:C.Type.SUCCESS),()=>F(\"Vérification impossible.\",C.Type.FAILURE)):F(\"Vérification impossible.\",C.Type.FAILURE)}},\"Vérifier\"),o(j,{size:j.Sizes.MEDIUM,color:j.Colors.BRAND,onClick:()=>T3()},\"Open Folder\"))",
+      "all": false
+    },
+    {
+      "note": "Texte vrai pour Allcords : .js seulement, chargés à l'ouverture du compte",
+      "old": "Dynamic UserPlugin Engine: Drop any .tsx, .ts, or .js plugin into your local folder. Allcords compiles and loads them automatically in real-time without client rebuilds.",
+      "new": "User plugins: drop a .js plugin into the Allcords plugins folder. It is loaded the next time the account is opened.",
+      "all": false
+    },
+    {
+      "note": "Texte vrai pour Allcords (liste vide)",
+      "old": "Add .tsx, .ts, or .js files to your",
+      "new": "Add .js files to your",
+      "all": false
+    },
+    {
+      "note": "Texte vrai pour Allcords (liste vide)",
+      "old": "They will be compiled and loaded automatically.",
+      "new": "They are loaded the next time the account is opened.",
+      "all": false
+    },
+    {
+      "note": "Bouton Contribute retiré (demande de l'utilisateur)",
+      "old": "o(Ru,{Icon:Pee,text:\"Contribute\",action:()=>le(n=>o(gAe,{...n}))}),",
+      "new": "",
+      "all": false
+    },
+    {
+      "note": "DEV Team : Solo (@y04i), créateur d'Allcords",
+      "old": "Ckt=[{id:\"1539701501679894678\",role:\"Creator\"}]",
+      "new": "Ckt=[{id:\"allcords-solo\",role:\"Creator\",name:\"Solo\",username:\"@y04i\",pfp:\"{{png:team-solo.png}}\"},{id:\"allcords-goy\",role:\"Developer\",name:\"goy\",username:\"@g8yq\",pfp:\"{{png:team-goy.png}}\"}]",
+      "all": false
+    },
+    {
+      "note": "DEV Team : fiche affichée telle quelle, sans requête",
+      "old": "Ckt.map(n=>o(Rkt,{key:n.id,id:n.id,role:n.role}))",
+      "new": "Ckt.map(n=>o(Rkt,{key:n.id,id:n.id,role:n.role,user:n}))",
+      "all": false
+    },
+    {
+      "note": "DEV Team : fiche affichée telle quelle, sans requête",
+      "old": "function Rkt({id:e,role:t}){let n=Lkt(e);",
+      "new": "function Rkt({id:e,role:t,user:n}){",
+      "all": false
+    },
+    {
+      "note": "Une fois par compte : tous les plugins désactivés sauf Saved Messages (et les couches de compatibilité navigateur Web*)",
+      "old": "let a=\"__nightcord_heavy_plugins_off_v2__\";",
+      "new": "if(!Sn.plain.__allcords_defaults_v1__){let k=new Set([\"SavedMessages\",\"WebContextMenus\",\"WebKeybinds\"]);for(let l of t)if(!l.required){let d=Sn.plain.plugins[l.name]??(Sn.plain.plugins[l.name]={});d.enabled=k.has(l.name)}Sn.plain.__allcords_defaults_v1__=!0,Sn.markAsChanged()}let a=\"__nightcord_heavy_plugins_off_v2__\";",
+      "all": false
+    },
+    {
+      "note": "Plugin AllcordsOfficial (compte officiel Allcords, conversation locale) ajouté à la liste des plugins",
+      "old": "[AJ.name]:AJ,",
+      "new": "[AJ.name]:AJ,AllcordsOfficial:{{file:allcords-official.js}},",
+      "all": false
+    },
+    {
+      "note": "Plugin AllcordsOfficial : entrée de dossier",
+      "old": "[AJ.name]:{folderName:\"src/nightcordplugins/savedMessages\",userPlugin:!1},",
+      "new": "[AJ.name]:{folderName:\"src/nightcordplugins/savedMessages\",userPlugin:!1},AllcordsOfficial:{folderName:\"src/allcordsplugins/official\",userPlugin:!1},",
+      "all": false
+    }
+  ],
+  "rebrand": {
+    "tokens": {
+      "NightcordAI": "AllcordsAI",
+      "NightcordHelper": "AllcordsHelper",
+      "AutoTranslateNightcord": "AutoTranslateAllcords"
+    },
+    "images": {
+      "229f5f89f4bafcfc4185d18b5bdd08096516a1bc8d4356b1b1d6de5785a7f043": "allcords-logo-64.png",
+      "12964f971c2a1168e24a063fc118bf84858181f2c959d5944263ebc6cfc29af7": "allcords-logo-20.png"
+    },
+    "image_urls": {
+      "https://source.nightcord.st/assets/img/logo.svg": "allcords-logo-64.png"
+    },
+    "keep_text": [
+      "(ported|modified|made|created|maintained) by Nightcord",
+      "Nightcord Team",
+      "Nightcord developers"
+    ],
+    "text": {
+      "\"Equicord Toolbox\"": "\"Allcords Toolbox\"",
+      "aP=\"Equicord\"": "aP=\"Allcords\"",
+      "\"A Equicord update is available!\"": "\"An Allcords update is available!\"",
+      "\"Documents/Nightcord/userplugins/\"": "\"%LOCALAPPDATA%\\\\Allcords\\\\plugins\""
+    }
+  }
+}

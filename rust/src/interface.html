@@ -1,0 +1,918 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' https://cdn.discordapp.com; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>Allcords</title>
+<style>
+:root {
+  color-scheme: dark;
+  font: 14px "Segoe UI", sans-serif;
+  background: #101010;
+  color: #f5f5f5;
+  --rail: 64px;
+  --bar: 40px;
+  --line: #333;
+  --muted: #aaa;
+  --panel: #181818;
+  --radius: 20px;
+  --motion: 220ms cubic-bezier(.2, .75, .25, 1);
+}
+* { box-sizing: border-box; scrollbar-width: none; }
+*::-webkit-scrollbar { display: none; }
+body {
+  margin: 0;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+}
+[hidden] { display: none !important; }
+button, input { font: inherit; }
+button {
+  --rest: #1d1d1d;
+  --fill: #f5f5f5;
+  --over: #111;
+  color: var(--rest-ink, inherit);
+  background: var(--rest);
+  border: 1px solid #494949;
+  border-radius: 12px;
+  padding: 8px 13px;
+  cursor: pointer;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background var(--motion), color var(--motion), border-color var(--motion), transform var(--motion);
+}
+button:where(:hover, :focus-visible):not(:disabled) {
+  background: var(--fill);
+  border-color: var(--fill);
+  color: var(--over);
+}
+button:active:not(:disabled) { transform: scale(.96); }
+button:disabled { opacity: .43; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.primary {
+  --rest: #f5f5f5;
+  --rest-ink: #101010;
+  --fill: #101010;
+  --over: #fff;
+  border-color: #f5f5f5;
+}
+.primary:where(:hover, :focus-visible):not(:disabled) { border-color: #f5f5f5; }
+.quiet { --rest: transparent; }
+.pill {
+  min-height: 36px;
+  padding-inline: 14px;
+  border-radius: 999px;
+}
+.button-arrow {
+  display: inline-block;
+  margin-left: .55em;
+  transition: transform var(--motion);
+}
+button:where(:hover, :focus-visible):not(:disabled) .button-arrow { transform: translateX(3px); }
+
+aside {
+  background: #0a0a0a;
+  border-right: 1px solid var(--line);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  justify-items: center;
+  min-height: 0;
+  min-width: 0;
+  padding: 7px 0 12px;
+  gap: 8px;
+}
+.brand, .add {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  padding: 0;
+  font-size: 22px;
+}
+.brand {
+  --rest: #101010;
+  --fill: #101010;
+  width: 31px;
+  height: 31px;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.brand:where(:hover, :focus-visible):not(:disabled) { border-color: #888; }
+.brand img, .illustration img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform var(--motion);
+}
+.brand:where(:hover, :focus-visible):not(:disabled) img { transform: scale(1.08); }
+.add {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  font-weight: 400;
+  box-shadow: 0 0 0 0 #ffffff28;
+  transition: box-shadow var(--motion), background var(--motion), color var(--motion), transform var(--motion);
+}
+.add:where(:hover, :focus-visible):not(:disabled) { box-shadow: 0 0 0 4px #ffffff28; }
+.rail-footer {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.plus-mark {
+  position: relative;
+  width: 12px;
+  height: 12px;
+}
+.plus-mark::before, .plus-mark::after {
+  content: "";
+  position: absolute;
+  inset: 5px 0;
+  background: currentColor;
+  border-radius: 1px;
+}
+.plus-mark::after { transform: rotate(90deg); }
+.rail-profiles {
+  width: 100%;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  padding: 6px 0 7px;
+}
+.rail-profiles button {
+  display: grid;
+  place-items: center;
+  position: relative;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  margin: 0 auto;
+  border-radius: 11px;
+  font-size: 14px;
+}
+.rail-profiles .active { background: #fff; color: #111; border-color: #fff; }
+.rail-profiles .avatar {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+}
+.rail-profiles .active::before {
+  content: "";
+  position: absolute;
+  left: -9px;
+  top: 10px;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: #eee;
+}
+.rail-profiles .profile-category {
+  padding: 5px 0 0;
+  text-align: center;
+  font-size: 10px;
+  letter-spacing: .02em;
+}
+.rail-profiles .profile-category:not(:first-child) {
+  width: 38px;
+  margin: 3px auto 0;
+  border-top: 1px solid var(--line);
+}
+
+main { min-width: 0; min-height: 0; display: grid; grid-template-rows: var(--bar) minmax(0, 1fr); }
+header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  background: #151515;
+  border-bottom: 1px solid var(--line);
+}
+header strong { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 14px; }
+header button { min-height: 28px; padding: 4px 10px; font-size: 12px; }
+.action-icon { display: none; }
+#switch { border-color: #999; }
+#switch:where(:hover, :focus-visible) { border-color: #fff; }
+#manage-menu {
+  position: fixed;
+  z-index: 2;
+  min-width: 177px;
+  max-height: calc(100dvh - var(--bar) - 12px);
+  overflow: auto;
+  padding: 5px;
+  background: #202020;
+  border: 1px solid #494949;
+  border-radius: 14px;
+  box-shadow: 0 15px 34px #0009;
+  transform-origin: top right;
+  animation: menu-in var(--motion) both;
+}
+#manage-menu button { display: block; width: 100%; border-color: transparent; text-align: left; font-weight: 500; --rest: transparent; }
+#manage-menu #stereo { display: flex; justify-content: space-between; gap: 12px; }
+#stereo-mark { visibility: hidden; }
+#stereo[aria-checked="true"] #stereo-mark { visibility: visible; }
+#mic-status { padding: 2px 12px 6px; color: var(--muted); font-size: 12px; }
+.rule { margin: 4px 8px; border: 0; border-top: 1px solid var(--line); }
+
+.home { display: grid; grid-template-columns: 220px minmax(0, 1fr); height: 100%; min-height: 0; min-width: 0; }
+.sidebar {
+  background: #151515;
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: 20px 14px;
+  min-height: 0;
+  min-width: 0;
+}
+h2, p { margin: 0; }
+.sidebar h2 { font-size: 13px; margin: 0 0 12px 3px; }
+.search { position: relative; }
+.search::before {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  left: 13px;
+  top: 12px;
+  border: 1px solid #bababa;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.search::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 1px;
+  background: #bababa;
+  left: 22px;
+  top: 23px;
+  transform: rotate(45deg);
+  pointer-events: none;
+}
+input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px 11px;
+  background: #101010;
+  color: #f5f5f5;
+  border: 1px solid #494949;
+  border-radius: 12px;
+  transition: border-color var(--motion), background var(--motion);
+}
+.search input { padding-left: 35px; }
+input:focus-visible { border-color: #fff; background: #1b1b1b; }
+input::placeholder { color: var(--muted); }
+.profiles {
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  margin-top: 12px;
+  padding: 4px;
+}
+.profile-category {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 9px 7px 3px;
+  line-height: 1.2;
+}
+.profiles .profile-category:not(:first-child) {
+  border-top: 1px solid var(--line);
+  margin-top: 5px;
+}
+.profile {
+  --rest: transparent;
+  --fill: #262626;
+  --over: #fff;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  width: 100%;
+  border-color: transparent;
+  padding: 6px 7px;
+  font-weight: 500;
+}
+.profile-name { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.profile-name > span { overflow: hidden; text-overflow: ellipsis; }
+.profile-handle { font-weight: 600; }
+.profile-alias { color: #aaa; font-size: 11px; }
+.profile:where(:hover, :focus-visible):not(:disabled) { border-color: #4a4a4a; }
+.profile.active, .profile[aria-selected="true"] { background: #2c2c2c; border-color: #656565; }
+.avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid #515151;
+  border-radius: 9px;
+  background: #343434;
+  font-weight: 700;
+}
+.avatar img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+  background: #343434;
+}
+.profile[aria-selected="true"] .avatar { background: #eee; color: #111; border-color: #eee; }
+.muted { color: var(--muted); }
+.empty { padding: 8px 3px; line-height: 1.4; }
+
+.dashboard {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: 1050px;
+  margin-inline: auto;
+  overflow: auto;
+  padding: clamp(22px, 3.2vw, 46px);
+}
+.hero {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(118px, 25%, 220px);
+  align-items: center;
+  gap: clamp(14px, 2vw, 30px);
+  min-height: clamp(218px, 28vw, 310px);
+  overflow: hidden;
+  padding: clamp(20px, 3vw, 42px);
+  background: #f1f1f1;
+  color: #121212;
+  border: 1px solid #fff;
+  border-radius: var(--radius);
+  animation: panel-in 400ms cubic-bezier(.2, .75, .25, 1) both;
+}
+.hero h1 {
+  margin: 0 0 12px;
+  font-size: clamp(32px, 4.1vw, 62px);
+  font-weight: 650;
+  letter-spacing: -.075em;
+  line-height: .98;
+}
+.hero p { max-width: 32ch; color: #4b4b4b; line-height: 1.48; margin: 0 0 21px; }
+.hero button {
+  --rest: transparent;
+  --rest-ink: #161616;
+  --fill: #161616;
+  --over: #fff;
+  border: 1px solid #161616;
+  min-height: 42px;
+  padding-inline: 15px;
+}
+.hero button:focus-visible { outline-color: #161616; }
+.illustration {
+  width: 100%;
+  aspect-ratio: 1;
+  max-height: 215px;
+  overflow: hidden;
+  border-radius: 17px;
+  background: #101010;
+}
+.hero:where(:hover, :focus-within) .illustration img { transform: scale(1.04); }
+
+.infobar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  justify-content: space-between;
+  margin-top: 14px;
+  padding: 16px 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  animation: panel-in 400ms 65ms cubic-bezier(.2, .75, .25, 1) backwards;
+}
+.counter { min-width: 130px; max-width: 280px; flex: 1; font-size: 13px; }
+.counter div { display: flex; gap: 5px; justify-content: space-between; }
+progress { appearance: none; display: block; width: 100%; height: 4px; margin-top: 8px; border: 0; }
+progress::-webkit-progress-bar { background: var(--line); border-radius: 3px; }
+progress::-webkit-progress-value { background: #fff; border-radius: 3px; transition: width 250ms ease; }
+kbd { font: 12px "Segoe UI", sans-serif; white-space: nowrap; background: #252525; border: 1px solid #494949; border-radius: 6px; padding: 4px 7px; }
+
+.status { height: 100%; display: grid; place-content: center; text-align: center; padding: 24px; }
+.status > div {
+  padding: 22px 26px;
+  max-width: 430px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  animation: panel-in var(--motion) both;
+}
+.status h2 { font-size: 20px; margin-bottom: 8px; }
+.status button { margin-top: 14px; }
+.loader {
+  display: block;
+  width: 18px;
+  height: 18px;
+  margin: 0 auto 13px;
+  border: 1px solid #606060;
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spin 850ms linear infinite;
+}
+#notice {
+  position: fixed;
+  z-index: 5;
+  top: 8px;
+  right: 16px;
+  max-width: min(390px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px 7px 12px;
+  background: #252525;
+  border: 1px solid #535353;
+  border-radius: 12px;
+  animation: menu-in var(--motion) both;
+}
+
+dialog {
+  width: min(510px, calc(100vw - 32px));
+  max-height: calc(100dvh - 38px);
+  padding: 21px;
+  border: 1px solid #555;
+  border-radius: var(--radius);
+  background: #181818;
+  color: #f5f5f5;
+  box-shadow: 0 20px 70px #000a;
+}
+dialog[open] { animation: panel-in var(--motion) both; }
+dialog::backdrop { background: #000a; animation: fade-in var(--motion) both; }
+body[data-live-discord] :is(#manage-menu, dialog[open]) { animation-name: fade-in; }
+body[data-live-discord] dialog::backdrop { background: transparent; }
+dialog h2 { font-size: 24px; letter-spacing: -.035em; margin-bottom: 12px; }
+dialog label { display: block; margin-bottom: 6px; color: var(--muted); }
+dialog p { line-height: 1.5; }
+dialog .profiles { max-height: min(236px, 42vh); padding: 5px; margin-top: 10px; background: #101010; border: 1px solid var(--line); border-radius: 13px; }
+footer { display: flex; flex-wrap: wrap; gap: 7px; justify-content: flex-end; align-items: center; margin-top: 15px; }
+footer small { margin-right: auto; }
+@keyframes panel-in { from { opacity: 0; transform: translateY(8px) scale(.99); } }
+@keyframes menu-in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (max-width: 880px) {
+  .home { grid-template-columns: 188px minmax(0, 1fr); }
+  .hero { grid-template-columns: minmax(0, 1fr) 116px; }
+}
+@media (max-width: 900px) {
+  :root { --rail: 52px; }
+  aside { gap: 6px; padding-block: 6px 12px; }
+  .rail-profiles { gap: 5px; }
+  .rail-profiles button { width: 34px; height: 34px; border-radius: 10px; }
+  .rail-profiles .active::before { left: -6px; top: 9px; }
+  .rail-profiles .profile-category:not(:first-child) { width: 34px; }
+  .add { width: 34px; height: 34px; }
+}
+@media (max-width: 820px), (orientation: portrait) and (max-width: 1200px) {
+  .home { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .dashboard { grid-row: 1; padding: 14px; overflow: visible; }
+  .sidebar { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); padding: 14px; }
+  .sidebar h2 { margin-bottom: 9px; }
+  .hero {
+    grid-template-columns: minmax(0, 1fr) clamp(64px, 13vw, 120px);
+    min-height: 0;
+    gap: 16px;
+    padding: 18px;
+    border-radius: 16px;
+  }
+  .hero h1 { font-size: clamp(26px, 4.2vw, 42px); letter-spacing: -.045em; margin-bottom: 8px; }
+  .hero p { max-width: none; margin-bottom: 12px; font-size: 13px; }
+  .hero button { min-height: 34px; padding: 6px 12px; font-size: 12px; }
+  .illustration { border-radius: 12px; }
+  .infobar { margin-top: 8px; padding: 10px 12px; border-radius: 12px; }
+  .profiles { margin-top: 8px; }
+}
+@media (orientation: portrait) and (min-width: 720px) and (max-width: 1200px) {
+  #home-profiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #home-profiles .profile-category, #home-profiles .empty { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  header { gap: 5px; padding: 0 8px; }
+  header button { width: 32px; min-height: 30px; padding: 0; border-radius: 9px; }
+  header .action-label, header .button-arrow { display: none; }
+  header .action-icon { display: inline; font-size: 17px; font-weight: 600; line-height: 1; }
+  .dashboard { padding: 10px; }
+  .sidebar { padding: 12px 10px; }
+  .hero { gap: 10px; padding: 14px; }
+  .infobar kbd { display: none; }
+  dialog { padding: 15px; }
+  dialog h2 { font-size: 20px; }
+}
+@media (max-width: 560px) {
+  :root { --rail: 48px; }
+  .rail-profiles button { width: 32px; height: 32px; }
+  .rail-profiles .profile-category:not(:first-child) { width: 32px; }
+  .add { width: 32px; height: 32px; }
+  .hero h1 { font-size: 26px; }
+  .hero p { font-size: 12px; }
+}
+@media (max-width: 820px) and (max-height: 620px) {
+  .dashboard { padding: 8px 10px; }
+  .hero { padding: 10px 12px; grid-template-columns: minmax(0, 1fr); }
+  .hero h1 { font-size: 22px; margin-bottom: 7px; }
+  .hero p, .illustration { display: none; }
+  .hero button { min-height: 30px; }
+  .infobar { margin-top: 6px; padding: 8px 12px; }
+  .sidebar { padding-block: 9px; }
+}
+@media (max-height: 520px) {
+  .rail-profiles { gap: 4px; }
+  .rail-profiles button { width: 31px; height: 31px; }
+  .add { width: 31px; height: 31px; }
+  .rail-profiles .active::before { top: 7px; }
+  .sidebar { padding-top: 10px; padding-bottom: 8px; }
+  dialog .profiles { max-height: 32vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+  button:active:not(:disabled) { transform: none; }
+}
+</style>
+</head>
+<body>
+<aside aria-label="Accès rapide aux profils">
+  <button id="home-button" class="brand" aria-label="Accueil Allcords" title="Accueil Allcords"><img src="/logo.png" alt=""></button>
+  <div id="rail" class="rail-profiles"></div>
+  <div class="rail-footer">
+    <button id="add" class="add" aria-label="Ajouter un profil" title="Ajouter un profil"><span class="plus-mark" aria-hidden="true"></span></button>
+  </div>
+</aside>
+<main>
+  <header>
+    <strong id="title">Allcords</strong>
+    <button id="reload" aria-label="Actualiser" title="Actualiser" hidden><span class="action-label">Actualiser</span><span class="action-icon" aria-hidden="true">↻</span></button>
+    <button id="manage" aria-label="Gérer le profil" title="Gérer le profil" aria-haspopup="menu" aria-expanded="false" hidden><span class="action-label">Gérer</span><span class="action-icon" aria-hidden="true">⋯</span></button>
+    <button id="switch" class="pill" aria-label="Changer de compte" title="Changer de compte (Ctrl+Maj+K)"><span class="action-label">Changer de compte</span> <span class="button-arrow" aria-hidden="true">→</span><span class="action-icon" aria-hidden="true">⇄</span></button>
+  </header>
+  <section id="home" class="home">
+    <div class="sidebar">
+      <h2>Mes profils</h2>
+      <div class="search"><input id="search" type="search" placeholder="Rechercher un profil" aria-label="Rechercher un profil"></div>
+      <div id="home-profiles" class="profiles"></div>
+    </div>
+    <div class="dashboard">
+      <section class="hero">
+        <div>
+          <h1>Vos comptes Discord</h1>
+          <p id="description"></p>
+          <button id="dashboard-button" class="pill">
+            <span id="dashboard-label">Ajouter un profil</span><span class="button-arrow" aria-hidden="true">→</span>
+          </button>
+        </div>
+        <div class="illustration"><img src="/logo.png" alt=""></div>
+      </section>
+      <div class="infobar">
+        <div class="counter"><div><strong>Profils enregistrés</strong><span id="count" class="muted"></span></div><progress id="capacity" max="30" value="0" aria-label="Profils enregistrés"></progress></div>
+        <kbd>Ctrl + Maj + K</kbd>
+      </div>
+    </div>
+  </section>
+  <section id="status" class="status" aria-live="polite" hidden>
+    <div><span id="status-loader" class="loader" aria-hidden="true" hidden></span><h2 id="status-title"></h2>
+      <p id="status-detail" class="muted"></p><button id="retry" class="primary pill" hidden>Réessayer</button>
+    </div>
+  </section>
+</main>
+<div id="manage-menu" role="menu" hidden>
+  <button id="rename" role="menuitem">Renommer le profil</button>
+  <button id="close-profile" role="menuitem">Fermer le profil</button>
+  <button id="stereo" role="menuitemcheckbox" aria-checked="false" title="S’applique au prochain appel" disabled>
+    <span>Audio stéréo</span><span id="stereo-mark" aria-hidden="true">✓</span>
+  </button>
+  <p id="mic-status" role="status" hidden></p>
+  <hr class="rule">
+  <button id="remove" role="menuitem">Supprimer le profil…</button>
+</div>
+<div id="notice" role="alert" hidden><span id="notice-text"></span><button id="dismiss" class="quiet" aria-label="Fermer le message">×</button></div>
+<dialog id="picker" aria-labelledby="picker-title">
+  <h2 id="picker-title">Changer de compte</h2>
+  <label for="query">Rechercher un profil</label><div class="search"><input id="query" type="search"></div>
+  <div id="results" class="profiles" role="listbox" aria-label="Profils trouvés"></div>
+  <footer><small class="muted">↑ ↓ Choisir · Entrée Ouvrir</small><button id="picker-add" class="pill">Ajouter</button><button id="picker-cancel" class="pill">Annuler</button><button id="picker-open" class="primary pill">Ouvrir</button></footer>
+</dialog>
+<dialog id="edit" aria-labelledby="edit-title">
+  <form id="edit-form">
+    <h2 id="edit-title"></h2>
+    <label id="name-label" for="name">Nom du profil</label><input id="name" maxlength="40">
+    <p id="remove-confirmation" class="muted"></p>
+    <footer><button id="edit-cancel" class="pill" type="button">Annuler</button><button id="edit-confirm" class="primary pill"></button></footer>
+  </form>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+let state = {profiles: [], active: null, page: 'home', detail: '', busy: false};
+let matches = [], selected = -1, editAction = 'rename', editId = null;
+const send = (action, data = {}) => window.ipc.postMessage(JSON.stringify({action, ...data}));
+const folded = value => value.normalize('NFD').replace(/\p{M}/gu,'').toLocaleLowerCase();
+const profileLabel = profile => profile.Username ? '@' + profile.Username : profile.Name;
+const categories = [
+  ['3 caractères', '3C'],
+  ['4 caractères', '4C'],
+  ['5 caractères', '5C'],
+  ['Autres', 'Autres'],
+  ['À synchroniser', 'À sync.'],
+];
+const alphabetical = new Intl.Collator('fr', {sensitivity:'base', ignorePunctuation:false});
+const categoryOf = profile => {
+  if (!profile.Username) return 4;
+  const length = profile.Username.length;
+  return length === 3 ? 0 : length === 4 ? 1 : length === 5 ? 2 : 3;
+};
+const orderedProfiles = profiles => [...profiles].sort((a,b) =>
+  categoryOf(a) - categoryOf(b) ||
+  alphabetical.compare(a.Username || a.Name, b.Username || b.Name) ||
+  a.Id.localeCompare(b.Id));
+const filtered = value => {
+  const query = folded(value.trim());
+  return orderedProfiles(state.profiles.filter(profile =>
+    folded(profile.Name).includes(query) || folded(profileLabel(profile)).includes(query)));
+};
+const openAccount = id => { closeOverlays(); send('open', {id}); };
+const addAccount = () => { closeOverlays(); send('add'); };
+const initial = name => [...name.trim()][0]?.toLocaleUpperCase() ?? '?';
+
+function profileAvatar(profile) {
+  const avatar = document.createElement('span');
+  avatar.className = 'avatar';
+  avatar.setAttribute('aria-hidden', 'true');
+  avatar.textContent = initial(profile.Username || profile.Name);
+  if (profile.Avatar) {
+    const image = document.createElement('img');
+    image.alt = '';
+    image.hidden = true;
+    image.decoding = 'async';
+    image.referrerPolicy = 'no-referrer';
+    image.addEventListener('load', () => { image.hidden = false; }, {once: true});
+    image.addEventListener('error', () => { image.remove(); }, {once: true});
+    image.src = profile.Avatar;
+    avatar.append(image);
+  }
+  return avatar;
+}
+
+function profileButton(profile, rail = false, picker = false) {
+  const button = document.createElement('button');
+  const active = profile.Id === state.active;
+  button.className = (rail ? '' : 'profile') + (active && !picker ? ' active' : '');
+  button.disabled = state.busy;
+  button.append(profileAvatar(profile));
+  if (rail) {
+    button.setAttribute('aria-label', profileLabel(profile));
+    button.title = profileLabel(profile);
+  } else {
+    const name = document.createElement('span');
+    name.className = 'profile-name';
+    const handle = document.createElement('span');
+    handle.className = 'profile-handle';
+    handle.textContent = profileLabel(profile);
+    name.append(handle);
+    if (profile.Username && folded(profile.Name) !== folded(profile.Username)) {
+      const alias = document.createElement('span');
+      alias.className = 'profile-alias';
+      alias.textContent = profile.Name;
+      name.append(alias);
+    }
+    button.title = profileLabel(profile);
+    button.append(name);
+  }
+  if (picker) { button.setAttribute('role','option'); button.tabIndex = -1; }
+  button.onclick = () => openAccount(profile.Id);
+  return button;
+}
+
+function populate(container, profiles, empty, render, rail = false) {
+  const rows = [];
+  let previousCategory = -1;
+  for (const profile of profiles) {
+    const category = categoryOf(profile);
+    if (category !== previousCategory) {
+      const heading = document.createElement('div');
+      heading.className = 'profile-category';
+      heading.textContent = categories[category][rail ? 1 : 0];
+      heading.title = categories[category][0];
+      heading.setAttribute('role', 'presentation');
+      rows.push(heading);
+      previousCategory = category;
+    }
+    rows.push(render(profile));
+  }
+  container.replaceChildren(...rows);
+  if (!profiles.length && empty) {
+    const note = document.createElement('p');
+    note.className = 'muted empty';
+    note.textContent = empty;
+    container.append(note);
+  }
+}
+
+function renderHomeProfiles() {
+  populate($('home-profiles'), filtered($('search').value),
+    state.profiles.length ? 'Aucun profil trouvé.' : 'Aucun profil enregistré.', profile => profileButton(profile));
+}
+
+function update(next) {
+  const old = state;
+  state = next;
+  const active = state.profiles.find(profile => profile.Id === state.active);
+  document.body.toggleAttribute('data-live-discord', !!active && state.page === 'ready');
+  const full = state.profiles.length >= 30;
+  $('title').textContent = active ? profileLabel(active) : 'Allcords';
+  $('home').hidden = !!active;
+  $('manage').hidden = $('reload').hidden = !active;
+  $('manage').disabled = $('switch').disabled = $('home-button').disabled = state.busy;
+  $('stereo').disabled = state.busy || typeof state.stereo !== 'boolean';
+  $('stereo').setAttribute('aria-checked', String(state.stereo === true));
+  $('mic-status').hidden = state.stereo !== true;
+  $('mic-status').textContent = state.audio_input === 1 ? 'Micro : mono (1 canal)'
+    : state.audio_input > 1 ? 'Micro : ' + state.audio_input + ' canaux' : 'Micro : à vérifier en vocal';
+  $('reload').disabled = state.busy || state.page === 'loading';
+  $('add').disabled = $('picker-add').disabled = full || state.busy;
+  $('status').hidden = !active || state.page === 'ready';
+  $('status-loader').hidden = state.page !== 'loading';
+  $('status-title').textContent = state.busy ? 'Suppression du profil' : state.page === 'error' ? 'Discord ne s’est pas ouvert' : 'Ouverture de Discord';
+  $('status-detail').textContent = state.detail || 'Connexion à discord.com';
+  $('retry').hidden = state.page !== 'error' || state.busy;
+  if (old.busy !== state.busy || old.active !== state.active || JSON.stringify(old.profiles) !== JSON.stringify(state.profiles)) {
+    populate($('rail'), orderedProfiles(state.profiles), '', profile => profileButton(profile,true), true);
+    $('rail').querySelector('.active')?.scrollIntoView({block:'nearest'});
+    renderHomeProfiles();
+    if ($('picker').open) renderPicker();
+  }
+  $('count').textContent = state.profiles.length + ' sur 30';
+  $('capacity').value = state.profiles.length;
+  $('description').textContent = state.profiles.length
+    ? 'Choisis un profil pour retrouver ta session Discord.'
+    : 'Ajoute un profil et connecte-toi sur la page officielle de Discord.';
+  $('dashboard-label').textContent = state.profiles.length ? 'Choisir un profil' : 'Ajouter un profil';
+  publishOverlay();
+}
+
+function renderPicker() {
+  matches = filtered($('query').value);
+  selected = matches.findIndex(profile => profile.Id === state.active);
+  if (selected < 0 && matches.length) selected = 0;
+  populate($('results'), matches, state.profiles.length ? 'Aucun profil trouvé.' : 'Aucun profil enregistré.', profile => profileButton(profile,false,true));
+  selectResult(selected);
+}
+function selectResult(index) {
+  if (!matches.length) { $('picker-open').disabled = true; return; }
+  selected = Math.min(matches.length-1, Math.max(0,index));
+  const options = [...$('results').querySelectorAll('[role="option"]')];
+  options.forEach((row,i) => row.setAttribute('aria-selected', String(i === selected)));
+  options[selected].scrollIntoView({block:'nearest'});
+  $('picker-open').disabled = state.busy;
+}
+let lastCutout = 'null';
+function publishOverlay() {
+  const menu = $('manage-menu');
+  const panel = $('edit').open ? $('edit') : $('picker').open ? $('picker') : menu.hidden ? null : menu;
+  let cutout = null;
+  if (panel) {
+    const rect = panel.getBoundingClientRect();
+    const scale = window.devicePixelRatio;
+    cutout = {
+      left: Math.floor(rect.left * scale),
+      top: Math.floor(rect.top * scale),
+      right: Math.ceil(rect.right * scale),
+      bottom: Math.ceil(rect.bottom * scale),
+      radius: Math.round(parseFloat(getComputedStyle(panel).borderTopLeftRadius) * scale),
+    };
+  }
+  const serialized = JSON.stringify(cutout);
+  if (serialized !== lastCutout) {
+    send('overlay', {cutout});
+    lastCutout = serialized;
+  }
+}
+function openPicker() {
+  if (state.busy || $('picker').open) return;
+  closeOverlays(false);
+  $('query').value = '';
+  $('picker').showModal();
+  renderPicker();
+  $('query').focus();
+  publishOverlay();
+}
+function closeOverlays(report = true) {
+  $('manage-menu').hidden = true;
+  $('manage').setAttribute('aria-expanded','false');
+  for (const id of ['edit','picker']) if ($(id).open) $(id).close();
+  if (report) publishOverlay();
+}
+function prepareEdit(action) {
+  const profile = state.profiles.find(profile => profile.Id === state.active);
+  if (!profile) return;
+  closeOverlays(false);
+  editAction = action;
+  editId = profile.Id;
+  const rename = action === 'rename';
+  $('edit-title').textContent = rename ? 'Renommer le profil' : 'Supprimer le profil';
+  $('name-label').hidden = $('name').hidden = !rename;
+  $('name').required = rename;
+  $('name').value = rename ? profile.Name : '';
+  $('remove-confirmation').hidden = rename;
+  $('remove-confirmation').textContent = 'Supprimer « ' + profile.Name + ' » et ses données de connexion sur cet ordinateur ?';
+  $('edit-confirm').textContent = rename ? 'Enregistrer' : 'Supprimer';
+  $('edit').showModal();
+  if (rename) { $('name').focus(); $('name').select(); } else $('edit-cancel').focus();
+  publishOverlay();
+}
+function positionManageMenu() {
+  const boundary = $('manage').getBoundingClientRect();
+  $('manage-menu').style.top = boundary.bottom + 5 + 'px';
+  $('manage-menu').style.right = Math.max(8, innerWidth - boundary.right) + 'px';
+}
+
+$('home-button').onclick = () => { closeOverlays(); send('home'); };
+$('switch').onclick = openPicker;
+$('add').onclick = $('picker-add').onclick = addAccount;
+$('dashboard-button').onclick = () => state.profiles.length ? openPicker() : addAccount();
+$('search').oninput = renderHomeProfiles;
+$('query').oninput = renderPicker;
+$('query').onkeydown = event => {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault(); selectResult(selected + (event.key === 'ArrowDown' ? 1 : -1));
+  } else if (event.key === 'Enter' && matches[selected]) openAccount(matches[selected].Id);
+};
+$('picker-open').onclick = () => { if (matches[selected]) openAccount(matches[selected].Id); };
+$('picker-cancel').onclick = $('edit-cancel').onclick = () => closeOverlays();
+for (const id of ['picker','edit']) $(id).oncancel = event => { event.preventDefault(); closeOverlays(); };
+$('reload').onclick = $('retry').onclick = () => send('reload');
+$('manage').onclick = () => {
+  if (!$('manage-menu').hidden) { closeOverlays(); return; }
+  positionManageMenu();
+  $('manage-menu').hidden = false;
+  $('manage').setAttribute('aria-expanded','true');
+  $('rename').focus();
+  publishOverlay();
+  if (state.stereo) send('inspect_audio');
+};
+$('rename').onclick = () => prepareEdit('rename');
+$('remove').onclick = () => prepareEdit('remove');
+$('close-profile').onclick = () => { closeOverlays(); send('close_profile'); };
+$('stereo').onclick = () => {
+  const enabled = !state.stereo;
+  send('set_stereo', {enabled});
+  if (enabled) setTimeout(() => { if (state.stereo && !$('manage-menu').hidden) send('inspect_audio'); }, 500);
+};
+$('edit-form').onsubmit = event => {
+  event.preventDefault();
+  if (editAction === 'rename' && !$('name').value.trim()) return;
+  closeOverlays();
+  send(editAction,{id:editId,name:$('name').value});
+};
+$('dismiss').onclick = () => { $('notice').hidden = true; };
+document.addEventListener('keydown', event => {
+  if (event.ctrlKey && event.shiftKey && event.code === 'KeyK') { event.preventDefault(); openPicker(); }
+  if (event.key === 'Escape' && !$('manage-menu').hidden) { closeOverlays(); $('manage').focus(); }
+  if (!$('manage-menu').hidden && ['ArrowDown','ArrowUp'].includes(event.key)) {
+    const buttons = [...$('manage-menu').querySelectorAll('button:not(:disabled)')];
+    const index = buttons.indexOf(document.activeElement);
+    buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length-1)) % buttons.length].focus();
+    event.preventDefault();
+  }
+});
+document.addEventListener('pointerdown', event => {
+  if (!$('manage-menu').hidden && !$('manage-menu').contains(event.target) && !$('manage').contains(event.target)) closeOverlays();
+});
+window.addEventListener('resize', () => {
+  if (!$('manage-menu').hidden) positionManageMenu();
+  publishOverlay();
+});
+const overlayObserver = new ResizeObserver(publishOverlay);
+for (const id of ['manage-menu','picker','edit']) overlayObserver.observe($(id));
+window.allcords = {update,openPicker,closeOverlays,setLayout(rail,bar) {
+  const root = document.documentElement;
+  root.style.setProperty('--rail', rail + 'px');
+  root.style.setProperty('--bar', bar + 'px');
+  if (!$('manage-menu').hidden) positionManageMenu();
+  publishOverlay();
+},notice(message) {
+  $('notice-text').textContent = message;
+  $('notice').hidden = false;
+}};
+update(state);
+renderHomeProfiles();
+send('ready');
+</script>
+</body>
+</html>

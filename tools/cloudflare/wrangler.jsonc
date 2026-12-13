@@ -1,0 +1,14 @@
+// Site allcords.com : application Cloudflare (fichiers statiques uniquement).
+// Utilisé par tools\publish.ps1. Le contenu publié est le dossier allcords-site.
+{
+  "name": "late-lab-5f0c",
+  "compatibility_date": "2026-12-13",
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "allcords.com", "custom_domain": true },
+    { "pattern": "www.allcords.com", "custom_domain": true }
+  ],
+  "assets": {
+    "directory": "../../allcords-site"
+  }
+}

@@ -1,0 +1,207 @@
+{
+ "engine": "Vencord browser (devbuild)",
+ "source": {
+  "js": "https://github.com/Vendicated/Vencord/releases/download/devbuild/browser.js",
+  "css": "https://github.com/Vendicated/Vencord/releases/download/devbuild/browser.css"
+ },
+ "note": "Patchs appliqués au build Vencord vierge pour produire le moteur Allcords. Chaque 'old' doit se trouver dans le build ; sinon le script s'arrête et indique lequel re-dériver (les identifiants minifiés changent d'une version à l'autre).",
+ "css_passthrough": true,
+ "patches": [
+  {
+   "old": "title:\"Vencord\",panelTitle:\"Vencord Settings\"",
+   "new": "title:\"Allcords\",panelTitle:\"Allcords Settings\"",
+   "all": false
+  },
+  {
+   "old": "\"Vencord Toolbox\"",
+   "new": "\"Allcords Toolbox\"",
+   "all": true
+  },
+  {
+   "old": "useTitle:()=>\"Vencord Settings\"",
+   "new": "useTitle:()=>\"Allcords Settings\"",
+   "all": false
+  },
+  {
+   "old": "lr(DR,\"Vencord Settings\")",
+   "new": "lr(DR,\"Allcords Settings\")",
+   "all": false
+  },
+  {
+   "old": "panelTitle:\"Vencord Cloud\"",
+   "new": "panelTitle:\"Allcords Cloud\"",
+   "all": false
+  },
+  {
+   "old": "Vencord QuickCSS Editor",
+   "new": "Allcords QuickCSS Editor",
+   "all": true
+  },
+  {
+   "old": "\"Vencord Notifications\"",
+   "new": "\"Allcords Notifications\"",
+   "all": false
+  },
+  {
+   "old": "Notifications sent by Vencord.",
+   "new": "Notifications sent by Allcords.",
+   "all": false
+  },
+  {
+   "old": "Always use Vencord notifications",
+   "new": "Always use Allcords notifications",
+   "all": false
+  },
+  {
+   "old": "Where to put the Vencord settings section",
+   "new": "Where to put the Allcords settings section",
+   "all": false
+  },
+  {
+   "old": "a Vencord Settings file?",
+   "new": "an Allcords Settings file?",
+   "all": false
+  },
+  {
+   "old": "import and export your Vencord settings as a JSON file",
+   "new": "import and export your Allcords settings as a JSON file",
+   "all": false
+  },
+  {
+   "old": "reinstalling Vencord or Discord.",
+   "new": "reinstalling Allcords or Discord.",
+   "all": false
+  },
+  {
+   "old": "Save your Vencord settings to the cloud",
+   "new": "Save your Allcords settings to the cloud",
+   "all": false
+  },
+  {
+   "old": "Vencord comes with a cloud integration",
+   "new": "Allcords comes with a cloud integration",
+   "all": false
+  },
+  {
+   "old": "Send Vencord debug info",
+   "new": "Send Allcords debug info",
+   "all": false
+  },
+  {
+   "old": "Send Vencord plugin list",
+   "new": "Send Allcords plugin list",
+   "all": false
+  },
+  {
+   "old": "titlebar that houses Vencord quick actions",
+   "new": "titlebar that houses Allcords quick actions",
+   "all": false
+  },
+  {
+   "old": "label:\"Vencord Buttons\"",
+   "new": "label:\"Allcords Buttons\"",
+   "all": false
+  },
+  {
+   "old": "Allow Vencord to connect to ListenBrainz",
+   "new": "Allow Allcords to connect to ListenBrainz",
+   "all": false
+  },
+  {
+   "old": "This plugin is required for Vencord to function.",
+   "new": "This plugin is required for Allcords to function.",
+   "all": false
+  },
+  {
+   "old": "Web Browser version of Vencord",
+   "new": "Web Browser version of Allcords",
+   "all": false
+  },
+  {
+   "old": "Developer version of Vencord",
+   "new": "Developer version of Allcords",
+   "all": false
+  },
+  {
+   "old": "%c Vencord %c",
+   "new": "%c Allcords %c",
+   "all": false
+  },
+  {
+   "old": "allow Vencord to connect to it.",
+   "new": "allow Allcords to connect to it.",
+   "all": false
+  },
+  {
+   "old": "officially supported version of Vencord",
+   "new": "officially supported version of Allcords",
+   "all": false
+  },
+  {
+   "old": "\"Please do not private message Vencord plugin developers for support!\"",
+   "new": "\"Support for this plugin is unavailable here.\"",
+   "all": false
+  },
+  {
+   "old": "\"Instead, use the Vencord support channel: \"",
+   "new": "\"\"",
+   "all": false
+  },
+  {
+   "old": "to Vencord in other ways!",
+   "new": "to it in other ways!",
+   "all": false
+  },
+  {
+   "old": "you've contributed to Vencord you now have",
+   "new": "you've contributed, you now have",
+   "all": false
+  },
+  {
+   "old": "special perk for Vencord Donors",
+   "new": "special perk for donors",
+   "all": false
+  },
+  {
+   "old": "supporting the development of Vencord by becoming a donor",
+   "new": "supporting the project by becoming a donor",
+   "all": false
+  },
+  {
+   "old": "infoLabel:\"Vencord Donor\"",
+   "new": "infoLabel:\"Donor\"",
+   "all": false
+  },
+  {
+   "old": "description:\"Vencord Contributor\",infoLabel:\"Vencord\"",
+   "new": "description:\"Contributor\",infoLabel:\"Contributor\"",
+   "all": false
+  },
+  {
+   "old": "author:{username:\"Vencord\"}",
+   "new": "author:{username:\"Allcords\"}",
+   "all": false
+  },
+  {
+   "old": "info_label:e.infoLabel??\"Vencord\"",
+   "new": "info_label:e.infoLabel??\"Allcords\"",
+   "all": false
+  },
+  {
+   "old": ",\"Vencord Donor\"))",
+   "new": ",\"Donor\"))",
+   "all": false
+  },
+  {
+   "old": "o({key:\"vencord_cloud\",title:\"Cloud\",panelTitle:\"Allcords Cloud\",Component:lp,Icon:L0})",
+   "new": "!1",
+   "all": false
+  },
+  {
+   "old": "Qw(t?.id)?r(iu,{title:\"Donations\",subtitle:\"Thank you for donating!\",description:\"You can manage your perks at any time by messaging @vending.machine.\",cardImage:MR,backgroundImage:Vw,backgroundColor:\"#ED87A9\"},r(mv,null)):r(iu,{title:\"Support the Project\",description:\"Please consider supporting the development of Vencord by donating!\",cardImage:e,backgroundImage:Vw,backgroundColor:\"#c3a3ce\"},r(mv,null)),Fr(t?.id)&&r(iu,{title:\"Contributions\",subtitle:\"Thank you for contributing!\",description:\"Since you've contributed, you now have a cool new badge!\",cardImage:CR,backgroundImage:RR,backgroundColor:\"#EDCC87\",buttonTitle:\"See what you've contributed to\",buttonOnClick:()=>Ni(t)}),r(\"section\",null,r(R,{className:A.bottom8},\"Quick Actions\"),r(nu,null,r(tn,{Icon:C0,text:\"Notification Log\",action:Da}),r(tn,{Icon:as,text:\"Edit QuickCSS\",action:()=>VencordNative.quickCss.openEditor()}),!1,r(tn,{Icon:vc,text:\"View Source Code\",action:()=>VencordNative.native.openExternal(\"https://github.com/\"+xs)}),!1))",
+   "new": "null,Fr(t?.id)&&r(iu,{title:\"Contributions\",subtitle:\"Thank you for contributing!\",description:\"Since you've contributed, you now have a cool new badge!\",cardImage:CR,backgroundImage:RR,backgroundColor:\"#EDCC87\",buttonTitle:\"See what you've contributed to\",buttonOnClick:()=>Ni(t)}),null",
+   "all": false,
+   "note": "Retrait structurel : carte de dons + section Quick Actions."
+  }
+ ]
+}
