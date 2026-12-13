@@ -165,6 +165,8 @@ mod tests {
         assert!(BROWSER_JS.contains("openExternal(\"https://github.com/Edik-1ht/allcords\")"));
         assert!(BROWSER_JS.contains("openExternal(\"https://allcords.com\")"));
         assert!(!BROWSER_JS.contains("openExternal(\"https://nightcord.st\")"));
+        assert!(!BROWSER_JS.contains("name:\"QxChat\""));
+        assert!(!BROWSER_JS.contains("qxchat-context-menu"));
         assert!(BROWSER_JS.contains("name:\"goy\",username:\"@g8yq\""));
         // First run on an account: every plugin off except Saved Messages, then the
         // local welcome message from the Allcords app.

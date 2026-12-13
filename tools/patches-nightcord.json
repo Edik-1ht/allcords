@@ -63,6 +63,11 @@
       "name": "FakeNitro",
       "folder": "unlockEmoji",
       "why": "contourne Nitro (émojis et autocollants réservés, thèmes, qualité de stream) (copie Nightcord)"
+    },
+    {
+      "name": "QxChat",
+      "folder": "qxChat", "init_calls": 2,
+      "why": "retiré à la demande : messagerie chiffrée tierce qui passe par un service externe"
     }
   ],
   "must_drop": [
@@ -84,7 +89,8 @@
     "text:\"Contribute\"",
     "Ckt=[{id:\"1539701501679894678\"",
     "getGoliveMaxQuality",
-    "x-google-max-bitrate=80000"
+    "x-google-max-bitrate=80000",
+    "name:\"QxChat\""
   ],
   "patches": [
     {
