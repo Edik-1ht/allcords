@@ -16,9 +16,9 @@ const BROWSER_CSS: &str = include_str!("vencord/browser.css");
 /// The build-free plugin API (`window.Allcords`), loaded after the engine.
 const ALLCORDS_API: &str = include_str!("vencord/allcords-api.js");
 
-/// `window.AllcordsPluginsFolder.check()/open()`: asks Allcords (browser.rs) to
-/// check/create or open the user plugins folder; resolves with its status.
-const PLUGINS_FOLDER_JS: &str = r#"(function(){var w=window.chrome&&window.chrome.webview;if(!w||window.AllcordsPluginsFolder)return;var n=0,p={};w.addEventListener('message',function(e){var d=e.data;if(d&&d.type==='plugins-folder'&&p[d.nonce]){p[d.nonce](d.status);delete p[d.nonce];}});function send(a){return new Promise(function(ok,ko){var k=++n;p[k]=ok;w.postMessage({type:'plugins-folder',action:a,nonce:k});setTimeout(function(){if(p[k]){delete p[k];ko(new Error('Allcords ne répond pas'));}},5000);});}window.AllcordsPluginsFolder={check:function(){return send('check');},open:function(){return send('open');}};})();"#;
+/// `window.AllcordsPluginsFolder`: check/open/reload the user plugins folder, list
+/// its plugins and turn one on or off, through Allcords (browser.rs).
+const PLUGINS_FOLDER_JS: &str = include_str!("vencord/plugins-folder.js");
 
 /// A document-start script that applies the mod's CSS, then runs its build.
 fn build_script(css: &str, js: &str) -> String {
@@ -50,40 +50,116 @@ pub fn injection(plugins_dir: &Path) -> String {
     }
 }
 
-/// Reads every `*.js` in the plugins folder (sorted, by name) and wraps each so
-/// one failing plugin cannot stop the others. Returns an empty string when the
-/// folder is missing or holds no plugins.
+/// A plugin's entry point and whether it uses the native TS/JSX compiler.
+fn plugin_entry(path: &Path) -> Option<(std::path::PathBuf, bool)> {
+    let kind = std::fs::symlink_metadata(path).ok()?.file_type();
+    let name = path.file_name()?.to_str()?;
+    if kind.is_dir() {
+        return crate::tsx::folder_entry(path).map(|entry| (entry, true));
+    }
+    if !kind.is_file() { return None; }
+    if crate::tsx::is_source(name) { return Some((path.to_path_buf(), true)); }
+    if name.to_ascii_lowercase().ends_with(".js") { return Some((path.to_path_buf(), false)); }
+    None
+}
+
+fn is_disabled(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".disabled") || lower.contains(".disabled.")
+}
+
+fn plugin_paths(dir: &Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut paths: Vec<_> = entries.flatten().map(|entry| entry.path())
+        .filter(|path| plugin_entry(path).is_some()).collect();
+    paths.sort_by_key(|path| path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase());
+    paths
+}
+
+/// Load existing JavaScript plugins and compile TypeScript/JSX entries locally.
 fn user_plugins(dir: &Path) -> String {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return String::new();
-    };
-    let mut files: Vec<_> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("js")))
-        // A "*.disabled.js" file is off until the user renames it to "*.js".
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| !name.to_ascii_lowercase().contains(".disabled."))
-        })
-        .collect();
-    files.sort();
     let mut out = String::new();
-    for path in files {
-        let Ok(code) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("plugin")
-            .replace(['\n', '\r', '*', '/'], " ");
-        out.push_str(&format!(
-            "\n// plugin: {name}\ntry{{\n{code}\n}}catch(e){{console.error('[Allcords plugin {name}]',e);}}\n"
-        ));
+    let mut compiled = Vec::new();
+    for path in plugin_paths(dir) {
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("plugin");
+        if is_disabled(name) { continue; }
+        let Some((entry, typed)) = plugin_entry(&path) else { continue };
+        if typed {
+            compiled.push(crate::tsx::compile_plugin(&path));
+        } else if let Ok(code) = std::fs::read_to_string(entry) {
+            let safe_name = name.replace(['\n', '\r', '*', '/'], " ");
+            out.push_str(&format!("\n// plugin: {safe_name}\ntry{{\n{code}\n}}catch(e){{console.error('[Allcords plugin {safe_name}]',e);}}\n"));
+        }
+    }
+    if !compiled.is_empty() {
+        let data = serde_json::to_string(&compiled).unwrap_or_else(|_| "[]".into());
+        out.push_str(&format!("\n;(function(){{var plugins={data};\n{}}})();\n", include_str!("vencord/typed-plugins.js")));
     }
     out
+}
+
+/// One string field (`name: "..."`) of a plugin's definition, for the plugins list.
+fn plugin_field(code: &str, key: &str) -> Option<String> {
+    let mut rest = code;
+    while let Some(i) = rest.find(key) {
+        let before = rest[..i].chars().next_back();
+        let after = rest[i + key.len()..].trim_start();
+        rest = &rest[i + key.len()..];
+        if before.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let Some(after) = after.strip_prefix(':') else { continue };
+        let after = after.trim_start();
+        let Some(quote) = after.chars().next().filter(|c| matches!(c, '"' | '\'' | '`')) else { continue };
+        let body = &after[1..];
+        if let Some(end) = body.find(quote) {
+            let value: String = body[..end].chars().take(200).collect();
+            if !value.trim().is_empty() {
+                return Some(value);
+            }
+        }
+    }
+    None
+}
+
+/// Every supported plugin file or folder, including disabled and invalid sources.
+pub fn list_plugins(dir: &Path) -> Vec<serde_json::Value> {
+    plugin_paths(dir).into_iter().filter_map(|path| {
+        let file = path.file_name()?.to_str()?;
+        let (entry, typed) = plugin_entry(&path)?;
+        let code = std::fs::read_to_string(&entry).unwrap_or_default();
+        let error = if typed { crate::tsx::compile_plugin(&path).error } else { None };
+        Some(serde_json::json!({
+            "file": file,
+            "enabled": !is_disabled(file),
+            "typed": typed,
+            "name": plugin_field(&code, "name"),
+            "description": plugin_field(&code, "description"),
+            "error": error,
+        }))
+    }).collect()
+}
+
+/// Toggle a file or folder without changing its source content.
+pub fn toggle_plugin(dir: &Path, file: &str) -> &'static str {
+    if file.is_empty() || file.len() > 200 || file.contains(['/', '\\', ':']) || file.starts_with('.') {
+        return "error";
+    }
+    let from = dir.join(file);
+    if plugin_entry(&from).is_none() { return "error"; }
+    let lower = file.to_ascii_lowercase();
+    let new_name = if from.is_dir() {
+        if lower.ends_with(".disabled") { file[..file.len()-9].to_string() }
+        else { format!("{file}.disabled") }
+    } else {
+        let Some((stem, ext)) = file.rsplit_once('.') else { return "error" };
+        if stem.to_ascii_lowercase().ends_with(".disabled") {
+            format!("{}.{ext}", &stem[..stem.len()-9])
+        } else { format!("{stem}.disabled.{ext}") }
+    };
+    let to = dir.join(new_name);
+    if to.exists() { return "error"; }
+    if std::fs::rename(from, to).is_ok() { "ok" } else { "error" }
 }
 
 /// Files seeded into the plugins folder on first run: the README, a template,
@@ -157,6 +233,10 @@ mod tests {
         assert!(BROWSER_JS.contains("Allcords Settings"));
         // The plugins page talks to Allcords for its folder buttons.
         assert!(BROWSER_JS.contains("\"Vérifier\""));
+        // Reload Plugins reopens the account; the list shows the Allcords plugins.
+        assert!(BROWSER_JS.contains("window.AllcordsPluginsFolder.reload()"));
+        assert!(BROWSER_JS.contains("window.AllcordsPluginsFolder.render(e)"));
+        assert!(PLUGINS_FOLDER_JS.contains("send(\"toggle\", f.file)"));
         assert!(BROWSER_JS.contains("window.AllcordsPluginsFolder.open()"));
         // About section: no Contribute button; the DEV Team is Solo (@y04i).
         assert!(!BROWSER_JS.contains("text:\"Contribute\""));
@@ -203,4 +283,57 @@ mod tests {
         assert!(!script.contains("plugin: notes.txt"), "les non-.js sont ignorés");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn plugins_are_listed_and_switched_on_and_off() {
+        let dir = std::env::temp_dir().join(format!("allcords-toggle-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.js"), "Allcords.definePlugin({ name: 'Alpha', description: \"First\" });").unwrap();
+        std::fs::write(dir.join("b.disabled.js"), "Allcords.definePlugin({ username: 'x', name: `Beta` });").unwrap();
+        std::fs::write(dir.join("notes.txt"), "x").unwrap();
+        let list = list_plugins(&dir);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["name"], "Alpha");
+        assert_eq!(list[0]["description"], "First");
+        assert_eq!(list[0]["enabled"], true);
+        assert_eq!(list[1]["name"], "Beta");
+        assert_eq!(list[1]["enabled"], false);
+        assert_eq!(toggle_plugin(&dir, "a.js"), "ok");
+        assert!(dir.join("a.disabled.js").is_file());
+        assert_eq!(toggle_plugin(&dir, "b.disabled.js"), "ok");
+        assert!(dir.join("b.js").is_file());
+        for bad in ["../a.js", "notes.txt", "missing.js", "..\\x.js", ""] {
+            assert_eq!(toggle_plugin(&dir, bad), "error", "{bad}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typed_files_and_folders_are_discovered_and_loaded() {
+        let dir = std::env::temp_dir().join(format!("allcords-typed-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Card")).unwrap();
+        std::fs::write(dir.join("Alpha.tsx"), r#"import definePlugin from '@utils/types'; const text: string = "alpha"; export default definePlugin({ name: "Alpha", start(){ return <div>{text}</div>; } });"#).unwrap();
+        std::fs::write(dir.join("Card/index.tsx"), r#"export default { name: "Card", start(){ return <span>Card</span>; } };"#).unwrap();
+        std::fs::write(dir.join("Bad.tsx"), "export default <").unwrap();
+        std::fs::write(dir.join("Off.disabled.tsx"), r#"export default { name: "Off" };"#).unwrap();
+        std::fs::write(dir.join("types.d.ts"), "interface Props {}" ).unwrap();
+        let list = list_plugins(&dir);
+        assert_eq!(list.len(), 4);
+        assert_eq!(list[0]["name"], "Alpha");
+        assert_eq!(list[0]["error"], serde_json::Value::Null);
+        assert!(list[1]["error"].is_string());
+        assert_eq!(list[3]["enabled"], false);
+        let script = user_plugins(&dir);
+        assert!(script.contains("React.createElement"));
+        assert!(script.contains("loadAndRegisterPlugin"));
+        assert!(!script.contains("Off.disabled.tsx"));
+        assert_eq!(toggle_plugin(&dir, "Alpha.tsx"), "ok");
+        assert!(dir.join("Alpha.disabled.tsx").is_file());
+        assert_eq!(toggle_plugin(&dir, "Card"), "ok");
+        assert!(dir.join("Card.disabled/index.tsx").is_file());
+        assert_eq!(toggle_plugin(&dir, "Card.disabled"), "ok");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

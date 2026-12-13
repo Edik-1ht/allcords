@@ -66,7 +66,8 @@
     },
     {
       "name": "QxChat",
-      "folder": "qxChat", "init_calls": 2,
+      "folder": "qxChat",
+      "init_calls": 2,
       "why": "retiré à la demande : messagerie chiffrée tierce qui passe par un service externe"
     }
   ],
@@ -144,19 +145,19 @@
     {
       "note": "Texte vrai pour Allcords : .js seulement, chargés à l'ouverture du compte",
       "old": "Dynamic UserPlugin Engine: Drop any .tsx, .ts, or .js plugin into your local folder. Allcords compiles and loads them automatically in real-time without client rebuilds.",
-      "new": "User plugins: drop a .js plugin into the Allcords plugins folder. It is loaded the next time the account is opened.",
+      "new": "User plugins: drop a .js, .ts, .tsx or .jsx plugin into the Allcords plugins folder, then click Reload Plugins.",
       "all": false
     },
     {
       "note": "Texte vrai pour Allcords (liste vide)",
       "old": "Add .tsx, .ts, or .js files to your",
-      "new": "Add .js files to your",
+      "new": "Add .js, .ts, .tsx or .jsx files to your",
       "all": false
     },
     {
       "note": "Texte vrai pour Allcords (liste vide)",
       "old": "They will be compiled and loaded automatically.",
-      "new": "They are loaded the next time the account is opened.",
+      "new": "Then click Reload Plugins.",
       "all": false
     },
     {
@@ -212,6 +213,16 @@
       "old": "openExternal(\"https://nightcord.st\"):window.open(\"https://nightcord.st\",\"_blank\")",
       "new": "openExternal(\"https://allcords.com\"):window.open(\"https://allcords.com\",\"_blank\")",
       "all": false
+    },
+    {
+      "note": "Reload Plugins : rouvre le compte pour relire le dossier des plugins (confirmation si en appel)",
+      "old": "onClick:async()=>{await I3(),F(\"User plugins reloaded\",C.Type.SUCCESS)}",
+      "new": "onClick:async()=>{if(window.AllcordsPluginsFolder){window.AllcordsPluginsFolder.reload().catch(()=>F(\"Rechargement impossible.\",C.Type.FAILURE));return}await I3(),F(\"User plugins reloaded\",C.Type.SUCCESS)}"
+    },
+    {
+      "note": "Liste User Plugins : plugins du dossier Allcords avec un bouton Activer / Désactiver",
+      "old": "fo.length>0||kr.length>0?o(\"div\",{className:mr(\"grid\")},[...fo,...kr]):",
+      "new": "window.AllcordsPluginsFolder||fo.length>0||kr.length>0?o(\"div\",null,window.AllcordsPluginsFolder?o(\"div\",{style:{marginBottom:16},ref:e=>{e&&!e.__ac&&window.AllcordsPluginsFolder&&(e.__ac=1,window.AllcordsPluginsFolder.render(e))}}):null,fo.length>0||kr.length>0?o(\"div\",{className:mr(\"grid\")},[...fo,...kr]):null):"
     }
   ],
   "rebrand": {

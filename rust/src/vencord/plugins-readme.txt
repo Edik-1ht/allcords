@@ -48,3 +48,12 @@ Un fichier « .disabled.js » n'est pas chargé : renommez-le en « .js » pour
 l'activer (p. ex. « example.disabled.js » → « example.js »). À l'inverse,
 ajoutez « .disabled » avant « .js » pour désactiver sans supprimer.
 Allcords ne réécrit jamais un fichier existant : vos modifications sont gardées.
+
+TypeScript / JSX
+----------------
+Les fichiers .ts, .tsx et .jsx sont compilés localement au rechargement.
+Utilisez export default avec une définition de plugin (name, description, start).
+Les dossiers avec index.tsx, index.ts, index.jsx ou index.js sont aussi listés.
+Les imports locaux CSS sont acceptés ; certains modules et imports multiples
+peuvent ne pas être compatibles. Les erreurs sont affichées dans User Plugins.
+Pour désactiver : exemple.disabled.tsx ou dossier.disabled.

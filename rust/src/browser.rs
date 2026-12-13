@@ -359,19 +359,32 @@ pub fn build(
                     args.WebMessageAsJson(&mut raw)?;
                     let raw = take_pwstr(raw);
                     // "Verify" / "Open Folder" buttons of the mod's User Plugins page.
-                    if raw.len() <= 256
+                    if raw.len() <= 512
                         && let Some(dir) = &message_plugins
                         && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
                         && value.get("type").and_then(|t| t.as_str()) == Some("plugins-folder")
                     {
                         let nonce = value.get("nonce").and_then(|n| n.as_u64()).unwrap_or(0);
                         let action = value.get("action").and_then(|a| a.as_str()).unwrap_or("");
-                        let status = plugins_folder(dir, action);
+                        let file = value.get("file").and_then(|f| f.as_str()).unwrap_or("");
+                        let status = match action {
+                            // Answered before the view goes away, then the account reopens.
+                            "reload" => "reloading",
+                            "list" => "listed",
+                            "toggle" => crate::vencord::toggle_plugin(dir, file),
+                            _ => plugins_folder(dir, action),
+                        };
                         if let Some(sender) = sender {
-                            let reply = serde_json::json!({
+                            let mut reply = serde_json::json!({
                                 "type": "plugins-folder", "nonce": nonce, "status": status,
                             });
+                            if action == "list" {
+                                reply["files"] = crate::vencord::list_plugins(dir).into();
+                            }
                             let _ = sender.PostWebMessageAsJson(&HSTRING::from(reply.to_string()));
+                        }
+                        if action == "reload" {
+                            let _ = message_proxy.send_event(Event::ReloadPlugins(message_id.clone(), generation));
                         }
                         return Ok(());
                     }

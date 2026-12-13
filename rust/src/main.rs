@@ -9,6 +9,7 @@ mod permissions;
 mod profiles;
 mod signing;
 mod terms;
+mod tsx;
 mod updater;
 mod vencord;
 
@@ -124,6 +125,8 @@ enum Event {
     IdleTab(String, u64, Instant, bool),
     BrowserFocused(String, u64),
     Link(String, u64, String),
+    /// "Reload Plugins": recreate the account's view so the plugins folder is read again.
+    ReloadPlugins(String, u64),
     Picker,
     AccountRead(String, u64, String),
     AvatarReady(String, Option<native_shell::Picture>),
@@ -434,6 +437,12 @@ impl App {
                     self.overlay = None;
                     self.render_visibility();
                     self.shell.close_overlays();
+                }
+            }
+            Event::ReloadPlugins(id, generation) => {
+                if self.tabs.get(&id).is_some_and(|tab| tab.generation == generation) {
+                    self.retire(&id);
+                    self.open(id)?;
                 }
             }
             Event::Link(id, generation, value) => {

@@ -1,11 +1,11 @@
 // Slim Scrollbars — official Allcords plugin.
 // Install: drop this file in the Allcords plugins folder, then reopen the account.
 Allcords.definePlugin({
-  name: "Allcords — Fin & net",
-  description: "Barres de défilement fines et monochromes.",
+  name: "Slim Scrollbars",
+  description: "Thin, monochrome scrollbars that match the Allcords look.",
   start(api) {
     api.css(
-      "fin-et-net",
+      "slim-scrollbars",
       [
         "*::-webkit-scrollbar{width:9px;height:9px;}",
         "*::-webkit-scrollbar-thumb{background:#3a3a3a;border-radius:9px;border:2px solid transparent;background-clip:padding-box;min-height:28px;}",

@@ -8,10 +8,10 @@
       "file": "/plugins/files/slim-scrollbars.js",
       "id": "slim-scrollbars",
       "name": "Slim Scrollbars",
-      "sha256": "b16ea209d7db0eaf817809905e97420894115b34c200370d58e2e99660fb2194",
-      "size": 760,
+      "sha256": "d7bb219f99138fe10682438bea27ca01cc673a352b898129d9a4460dc288826c",
+      "size": 772,
       "updated": "2026-12-13",
-      "version": "1.0.0"
+      "version": "1.0.1"
     },
     {
       "author": "Allcords",
@@ -21,10 +21,10 @@
       "file": "/plugins/files/no-distractions.js",
       "id": "no-distractions",
       "name": "No Distractions",
-      "sha256": "b397a4bdd7c5961df2b047a60e22050ddf3b73cc099acdbcb17f005b5117366e",
-      "size": 604,
+      "sha256": "5bc94ae249873f2491462e4108d3d6235cea06bb67206374bfe2f437c50774b4",
+      "size": 594,
       "updated": "2026-12-13",
-      "version": "1.0.0"
+      "version": "1.0.1"
     }
   ],
   "updated": "2026-12-13"

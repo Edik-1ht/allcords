@@ -1,11 +1,11 @@
 // No Distractions — official Allcords plugin.
 // Install: drop this file in the Allcords plugins folder, then reopen the account.
 Allcords.definePlugin({
-  name: "Allcords — Sans distractions",
-  description: "Masque Nitro, la boutique et les bannières.",
+  name: "No Distractions",
+  description: "Hides Nitro promotions, the shop and promo banners.",
   start(api) {
     api.css(
-      "sans-distractions",
+      "no-distractions",
       [
         '[class*="billboard"],[class*="upsell"],[class*="premiumPromo"],',
         '[class*="nitroStore"],[class*="appLauncher"],',
