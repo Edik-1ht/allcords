@@ -194,6 +194,18 @@
       "old": "[AJ.name]:{folderName:\"src/nightcordplugins/savedMessages\",userPlugin:!1},",
       "new": "[AJ.name]:{folderName:\"src/nightcordplugins/savedMessages\",userPlugin:!1},AllcordsOfficial:{folderName:\"src/allcordsplugins/official\",userPlugin:!1},",
       "all": false
+    },
+    {
+      "note": "Réglages > bouton Source Code : le code d'Allcords sur GitHub",
+      "old": "openExternal(\"https://source.nightcord.st/nightcord/nightcord\"):window.open(\"https://source.nightcord.st/nightcord/nightcord\",\"_blank\")",
+      "new": "openExternal(\"https://github.com/Edik-1ht/allcords\"):window.open(\"https://github.com/Edik-1ht/allcords\",\"_blank\")",
+      "all": false
+    },
+    {
+      "note": "Réglages > bouton Website : allcords.com",
+      "old": "openExternal(\"https://nightcord.st\"):window.open(\"https://nightcord.st\",\"_blank\")",
+      "new": "openExternal(\"https://allcords.com\"):window.open(\"https://allcords.com\",\"_blank\")",
+      "all": false
     }
   ],
   "rebrand": {
