@@ -1,0 +1,44 @@
+{
+  "plugins": [
+    {
+      "author": "Allcords",
+      "category": "Interface",
+      "description": "Thin, monochrome scrollbars that match the Allcords look.",
+      "featured": true,
+      "file": "/plugins/files/slim-scrollbars.js",
+      "id": "slim-scrollbars",
+      "name": "Slim Scrollbars",
+      "sha256": "b16ea209d7db0eaf817809905e97420894115b34c200370d58e2e99660fb2194",
+      "size": 760,
+      "updated": "2026-12-13",
+      "version": "1.0.0"
+    },
+    {
+      "author": "Allcords",
+      "category": "Interface",
+      "description": "Hides Nitro promotions, the shop and promo banners.",
+      "featured": false,
+      "file": "/plugins/files/no-distractions.js",
+      "id": "no-distractions",
+      "name": "No Distractions",
+      "sha256": "b397a4bdd7c5961df2b047a60e22050ddf3b73cc099acdbcb17f005b5117366e",
+      "size": 604,
+      "updated": "2026-12-13",
+      "version": "1.0.0"
+    },
+    {
+      "author": "Allcords",
+      "category": "Themes",
+      "description": "A dark monochrome theme: grey accents on an ink background.",
+      "featured": true,
+      "file": "/plugins/files/allcords-noir-theme.js",
+      "id": "allcords-noir-theme",
+      "name": "Allcords Noir Theme",
+      "sha256": "4a4590efff770649a86f0e4a26a5f3c75822fc0fe2fff7272707bae0976132a1",
+      "size": 897,
+      "updated": "2026-12-13",
+      "version": "1.0.0"
+    }
+  ],
+  "updated": "2026-12-13"
+}
