@@ -131,6 +131,25 @@ footer p{margin:0;font-size:13px;color:var(--muted)}
 }
 @media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}*{transition:none!important}}
 
+
+/* ---------- polish ---------- */
+section,[id]{scroll-margin-top:80px}
+.top nav .gh{display:inline-flex;align-items:center;gap:6px}
+.top nav .gh svg{width:15px;height:15px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);margin-top:72px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.stats>div{padding:28px 24px;display:flex;flex-direction:column;gap:6px}
+.stats>div+div{border-left:1px solid var(--line)}
+.stats b{font-size:clamp(34px,4.4vw,52px);font-weight:600;letter-spacing:-.04em;line-height:1;font-variant-numeric:tabular-nums}
+.stats span{color:var(--muted);font-size:14px}
+.glow-border{position:relative;isolation:isolate}
+.glow-border::before{content:"";position:absolute;inset:-1px;border-radius:17px;padding:1px;background:conic-gradient(from var(--a,0deg),transparent 0 70%,rgba(255,255,255,.55) 80%,transparent 90%);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;z-index:-1;animation:orbit 6s linear infinite}
+@property --a{syntax:"<angle>";inherits:false;initial-value:0deg}
+@keyframes orbit{to{--a:360deg}}
+.foot-links{display:flex;gap:20px;font-size:13px;color:var(--soft)}
+.foot-links a:hover{color:#fff}
+.paused *,.paused *::before,.paused *::after{animation-play-state:paused!important}
+@media (max-width:860px){.stats{grid-template-columns:1fr}.stats>div+div{border-left:0;border-top:1px solid var(--line)}.stats>div{padding:20px 0}}
+
 /* ---------- motion & 3D ---------- */
 .hero{position:relative;overflow:hidden;isolation:isolate}
 .hero .spot{position:absolute;inset:-20%;z-index:-1;pointer-events:none;background:radial-gradient(600px circle at var(--mx,70%) var(--my,30%),rgba(255,255,255,.075),transparent 60%);transition:background .1s}
@@ -203,12 +222,13 @@ footer p{margin:0;font-size:13px;color:var(--muted)}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-win" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h8.5v8.5H3zm9.5 0H21v8.5h-8.5zM3 12.5h8.5V21H3zm9.5 0H21V21h-8.5z"/></symbol>
+<symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.1-1.47-1.1-1.47-.9-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.3 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2"/></symbol>
 </svg>
 
 <header class="top" id="top">
   <div class="wrap">
     <a class="brand" href="/"><img src="/img/logo-64.png" alt="" width="26" height="26">Allcords</a>
-    <nav aria-label="Sections"><a href="#features">Features</a><a href="#switch">Switcher</a><a href="#faq">FAQ</a></nav>
+    <nav aria-label="Sections"><a href="#features">Features</a><a href="#switch">Switcher</a><a href="#faq">FAQ</a><a href="https://github.com/Edik-1ht/allcords" class="gh"><svg aria-hidden="true"><use href="#i-gh"/></svg>Source</a></nav>
     <a class="btn btn-light" href="/download"><svg aria-hidden="true"><use href="#i-dl"/></svg>Download</a>
   </div>
 </header>
@@ -238,6 +258,11 @@ footer p{margin:0;font-size:13px;color:var(--muted)}
         <img src="/img/app.png" width="1264" height="781" alt="Allcords home screen: the account list on the left, the account panel on the right">
       </figure>
       <div class="caption"><span class="mono">Home — your saved accounts</span><span class="mono">Interface shown in French</span></div>
+      <div class="stats" data-reveal>
+        <div><b data-count="30">30</b><span>accounts signed in at once</span></div>
+        <div><b data-count="1">1</b><span>window, one shared engine</span></div>
+        <div><b data-count="0" data-suffix=" €">0 €</b><span>free, open source, GPL-3.0</span></div>
+      </div>
     </div>
   </div>
 
@@ -272,7 +297,7 @@ footer p{margin:0;font-size:13px;color:var(--muted)}
 
   <section id="download">
     <div class="wrap">
-      <div class="dl" data-reveal>
+      <div class="dl glow-border" data-reveal>
         <div>
           <span class="mono">03 — Get it</span>
           <h2 style="margin-top:16px">Download Allcords.</h2>
@@ -302,6 +327,7 @@ footer p{margin:0;font-size:13px;color:var(--muted)}
         <details><summary>What do I need to run it?</summary><p>Windows 10 or 11 (64-bit) and Microsoft Edge WebView2, which already ships with Windows 11 and most Windows 10 PCs.</p></details>
         <details><summary>How do updates work?</summary><p>Allcords checks for a new version when it starts and every 30 minutes. Click “Update”, it downloads, verifies the signature and restarts — accounts included.</p></details>
         <details><summary>Does it cost anything?</summary><p>No. Allcords is free.</p></details>
+        <details><summary>Is the code public?</summary><p>Yes. The full source is on <a href="https://github.com/Edik-1ht/allcords" style="text-decoration:underline">GitHub</a> under the GPL-3.0 license.</p></details>
       </div>
     </div>
   </section>
@@ -310,6 +336,7 @@ footer p{margin:0;font-size:13px;color:var(--muted)}
 <footer>
   <div class="wrap">
     <a class="brand" href="/"><img src="/img/logo-64.png" alt="" width="26" height="26">Allcords</a>
+    <nav class="foot-links" aria-label="Links"><a href="/download">Download</a><a href="https://github.com/Edik-1ht/allcords">Source code</a><a href="#faq">FAQ</a></nav>
     <p>Independent project · Not affiliated with Discord Inc. · © 2026</p>
   </div>
 </footer>
@@ -347,13 +374,28 @@ if (!still) {
     gx = 50 + lx * 120; gy = 50 + ly * 120; pointed = true;
   });
   hero.addEventListener('pointerleave', () => { pointed = false; });
-  (function loop(now) {
+  let heroOn = true;
+  new IntersectionObserver(([e]) => { heroOn = e.isIntersecting; hero.classList.toggle('paused', !heroOn); kick(); }).observe(hero);
+  let running = false; const kick = () => { if (!running && heroOn && !document.hidden) { running = true; requestAnimationFrame(loop); } };
+  function loop(now) {
+    if (!heroOn || document.hidden) { running = false; return; }
     if (!pointed) { const k = (now - t0) / 1000; ty = Math.sin(k * .6) * 18 - 6; tx = Math.cos(k * .45) * 8 + 4; gx = 35 + Math.sin(k * .6) * 25; gy = 25; }
     cx += (tx - cx) * .08; cy += (ty - cy) * .08;
     tilt.style.setProperty('--rx', cx.toFixed(2) + 'deg'); tilt.style.setProperty('--ry', cy.toFixed(2) + 'deg');
     tilt.style.setProperty('--gx', gx + '%'); tilt.style.setProperty('--gy', gy + '%');
     requestAnimationFrame(loop);
-  })(t0);
+  }
+  kick();
+  document.addEventListener('visibilitychange', () => { kick(); });
+  // Numbers count up when the strip scrolls into view.
+  const counters = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return; counters.unobserve(e.target);
+    const el = e.target, end = +el.dataset.count, suffix = el.dataset.suffix || '', t1 = performance.now();
+    if (!end) return;
+    (function tick(now) { const k = Math.min(1, (now - t1) / 1200), v = Math.round(end * (1 - Math.pow(1 - k, 3)));
+      el.textContent = v + suffix; if (k < 1) requestAnimationFrame(tick); })(t1);
+  }), {threshold: .6});
+  document.querySelectorAll('[data-count]').forEach(el => counters.observe(el));
   // Screenshot unfolds from a 3D tilt as it scrolls into view.
   const shot = document.getElementById('shot');
   const unfold = () => {

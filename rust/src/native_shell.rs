@@ -1808,21 +1808,28 @@ impl Ui {
     ) {
         let disabled = self.disabled(&action);
         let hovered = self.hovered(&action, area) && !disabled;
+        // Hover fades in and out instead of switching colour in one frame.
+        let t = self.animate(
+            &format!("btn:{text}:{}x{}", area.w, area.h),
+            if hovered { 1.0 } else { 0.0 },
+        );
         let ink = match style {
             _ if disabled => {
                 c.fill_round(area, 0x1f1f1f, RADIUS);
                 FAINT
             }
             Style::Ghost => {
-                if hovered {
-                    c.fill_round(area, 0x262626, RADIUS);
+                if t > 0.01 {
+                    c.fill_round(area, mix(0x181818, 0x262626, t), RADIUS);
                 }
-                if hovered { TEXT } else { SOFT }
+                mix(SOFT, TEXT, t)
             }
             _ => {
-                let (background, ink, border) =
-                    button_palette(style == Style::Primary, hovered, style == Style::OnLight);
-                c.round(area, background, border, RADIUS as i32);
+                let light = style == Style::OnLight;
+                let primary = style == Style::Primary;
+                let (b0, ink, e0) = button_palette(primary, false, light);
+                let (b1, _, e1) = button_palette(primary, true, light);
+                c.round(area, mix(b0, b1, t), mix(e0, e1, t), RADIUS as i32);
                 ink
             }
         };
@@ -1901,16 +1908,17 @@ impl Ui {
     fn icon_button(&mut self, c: &Canvas, area: Area, icon: Icon, action: Action, active: bool) {
         let disabled = self.disabled(&action);
         let hovered = self.hovered(&action, area) && !disabled;
-        if active || hovered {
-            c.fill_round(area, if active { 0x2c2c2c } else { 0x232323 }, RADIUS);
+        let t = self.animate(
+            &format!("icon:{}:{}", area.x, area.y),
+            if active { 2.0 } else if hovered { 1.0 } else { 0.0 },
+        );
+        if t > 0.01 {
+            // Fades from the surface behind it: the header, or a dialog.
+            let under = if area.bottom() <= HEADER_HEIGHT { BG } else { 0x1b1b1b };
+            let fill = if t <= 1.0 { mix(under, 0x232323, t) } else { mix(0x232323, 0x2c2c2c, t - 1.0) };
+            c.fill_round(area, fill, RADIUS);
         }
-        let ink = if disabled {
-            FAINT
-        } else if active || hovered {
-            TEXT
-        } else {
-            0xa6a6a6
-        };
+        let ink = if disabled { FAINT } else { mix(0xa6a6a6, TEXT, t.min(1.0)) };
         c.icon(area, icon, ink);
         if !disabled {
             self.hits.push(Hit { area, action });
@@ -2400,14 +2408,13 @@ impl Ui {
             let action = Action::Open(profile.id.clone());
             let selected = self.selected == index;
             let hovered = self.hovered(&action, visible);
-            let background = if selected {
-                0x2a2a2a
-            } else if hovered {
-                0x222222
-            } else {
-                SURFACE
-            };
-            if selected || hovered {
+            // The highlight glides between rows instead of jumping.
+            let t = self.animate(
+                &format!("pick:{}", profile.id),
+                if selected { 2.0 } else if hovered { 1.0 } else { 0.0 },
+            );
+            let background = if t <= 1.0 { mix(SURFACE, 0x222222, t) } else { mix(0x222222, 0x2a2a2a, t - 1.0) };
+            if t > 0.01 {
                 c.fill_round(row, background, 7.0);
             }
             self.avatar(
