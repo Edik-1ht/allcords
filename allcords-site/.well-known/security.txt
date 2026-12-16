@@ -1,0 +1,4 @@
+Contact: https://github.com/Edik-1ht/allcords/security/advisories/new
+Expires: 2027-12-31T23:00:00.000Z
+Preferred-Languages: en, fr
+Canonical: https://allcords.com/.well-known/security.txt

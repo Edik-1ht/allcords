@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /allcords/
+
+Sitemap: https://allcords.com/sitemap.xml

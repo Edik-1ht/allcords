@@ -1,31 +1,4 @@
 {
-  "plugins": [
-    {
-      "author": "Allcords",
-      "category": "Interface",
-      "description": "Thin, monochrome scrollbars that match the Allcords look.",
-      "featured": true,
-      "file": "/plugins/files/slim-scrollbars.js",
-      "id": "slim-scrollbars",
-      "name": "Slim Scrollbars",
-      "sha256": "d7bb219f99138fe10682438bea27ca01cc673a352b898129d9a4460dc288826c",
-      "size": 772,
-      "updated": "2026-12-13",
-      "version": "1.0.1"
-    },
-    {
-      "author": "Allcords",
-      "category": "Interface",
-      "description": "Hides Nitro promotions, the shop and promo banners.",
-      "featured": false,
-      "file": "/plugins/files/no-distractions.js",
-      "id": "no-distractions",
-      "name": "No Distractions",
-      "sha256": "5bc94ae249873f2491462e4108d3d6235cea06bb67206374bfe2f437c50774b4",
-      "size": 594,
-      "updated": "2026-12-13",
-      "version": "1.0.1"
-    }
-  ],
+  "plugins": [],
   "updated": "2026-12-13"
 }
