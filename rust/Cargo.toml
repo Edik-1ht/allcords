@@ -1,6 +1,6 @@
 [package]
 name = "allcords"
-version = "3.13.9"
+version = "3.13.10"
 edition = "2024"
 default-run = "allcords"
 
