@@ -41,7 +41,14 @@ function statKind(request, url, response) {
     // A resumed download (Range from the middle) is the same download: count only its start.
     const range = request.headers.get('Range');
     if (range && !/^bytes=0-/.test(range)) return null;
-    return (ua.startsWith('Allcords/') ? 'update:' : 'download:') + exe[1];
+    // The app's own updater is never a robot, whatever the filter below says.
+    if (ua.startsWith('Allcords/')) return 'update:' + exe[1];
+    // A crawler, a scanner or a script fetching an .exe is not someone installing
+    // Allcords. Without this, something asking for the same old version about
+    // eighty times a day made it look more downloaded than every other version
+    // put together, and the number was useless for judging the real audience.
+    if (!ua || BOTS.test(ua)) return null;
+    return 'download:' + exe[1];
   }
   const page = url.pathname === '/' || (url.pathname.endsWith('.html') && url.pathname !== '/404.html');
   const browser = request.headers.get('Sec-Fetch-Dest') === 'document' || (request.headers.get('Accept') || '').includes('text/html');
