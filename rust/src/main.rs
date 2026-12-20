@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod ads;
 mod ai;
 mod background;
 mod browser;
@@ -100,6 +101,8 @@ enum Command {
     OpenCredit {
         index: u8,
     },
+    /// A click on the home page's sponsor panel.
+    OpenSponsor,
     Add,
     Overlay {
         cutout: Option<Cutout>,
@@ -178,6 +181,8 @@ enum Event {
     UpdateDownloaded(String, std::result::Result<PathBuf, String>),
     /// A click on the notification-area icon.
     Tray(tray::Action),
+    /// The régie answered: repaint so the sponsor panel shows its ad.
+    Sponsor,
     /// Allcords was started again while already running: show this window.
     ShowRequested,
 }
@@ -350,6 +355,7 @@ impl App {
                     self.begin_exit();
                 }
             }
+            Event::Sponsor => self.render(),
             Event::UpdateAvailable(release) => {
                 let busy = self.update.as_ref().is_some_and(|(_, status)| {
                     matches!(status, updater::Status::Downloading(_) | updater::Status::Ready)
@@ -753,6 +759,24 @@ impl App {
         match command {
             Command::Home => self.home(),
             Command::Open { id } => self.open(id)?,
+            Command::OpenSponsor => {
+                // The régie's own click address, checked as an https link before
+                // it is handed to Windows: an ad can never open anything else.
+                if let Some(ad) = ads::current()
+                    && let Some(url) = browser::https_link(&ad.link)
+                {
+                    unsafe {
+                        ShellExecuteW(
+                            None,
+                            w!("open"),
+                            &HSTRING::from(url.as_str()),
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                }
+            }
             Command::OpenCredit { index } => {
                 if let Some((_, url)) = CREDITS.get(usize::from(index)) {
                     unsafe {
@@ -1751,6 +1775,17 @@ fn run() -> Result<()> {
     dark_title_bar(&window);
     lang::load(&directory);
     network::load(&directory);
+    ads::load(&directory);
+    {
+        // The régie is asked once, in the background: a slow or unreachable
+        // service must never hold up the window.
+        let proxy = event_loop.create_proxy();
+        std::thread::spawn(move || {
+            let ad = ads::fetch();
+            ads::remember(ad);
+            let _ = proxy.send_event(Event::Sponsor);
+        });
+    }
     let mut app = App::new(window, &directory, event_loop.create_proxy())?;
     let proxy = event_loop.create_proxy();
     app.tray = tray::Tray::new(move |action| {

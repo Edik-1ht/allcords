@@ -1494,6 +1494,8 @@ enum Action {
     Proxy,
     /// Opens the page of a credited project (index into `CREDITS`).
     Credit(u8),
+    /// Opens the sponsor panel's link in the user's own browser.
+    Sponsor,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Popup {
@@ -1878,6 +1880,7 @@ impl Ui {
             Action::Language(english) => crate::lang::set(english),
             Action::Proxy => self.set_popup(Popup::Proxy),
             Action::Credit(index) => self.send(Command::OpenCredit { index }),
+            Action::Sponsor => self.send(Command::OpenSponsor),
             Action::Picker => self.set_popup(Popup::Picker),
             Action::Manage => {
                 if self.popup == Popup::Manage {
@@ -3235,6 +3238,7 @@ impl Ui {
         let h2 = std::time::Instant::now();
         // Guide: how to switch on stereo audio and the Allcords extensions.
         y = self.home_guide(c, left, y, inner_w);
+        y = self.home_sponsor(c, left, y, inner_w);
         let h3 = std::time::Instant::now();
 
         // Directory: search + grouped profile cards.
@@ -3634,6 +3638,86 @@ impl Ui {
             Popup::None => {}
         }
     }
+    /// The sponsor panel: one ad from the régie, or one of Allcords' own
+    /// notices when it has nothing to show. Returns the y below it.
+    ///
+    /// The whole card is the link, so there is no small target to miss, and the
+    /// source is always named: "SPONSORISÉ" for the régie, "ALLCORDS" for our
+    /// own notices. Nothing from the régie is ever drawn as if Allcords wrote it.
+    fn home_sponsor(&mut self, c: &Canvas, left: i32, y: i32, inner_w: i32) -> i32 {
+        let Some(ad) = crate::ads::current() else {
+            return y;
+        };
+        let narrow = inner_w < 560;
+        let card = Area::new(left, y, inner_w, if narrow { 132 } else { 108 });
+        let action = Action::Sponsor;
+        let hovered = self.hovered(&action, card);
+        c.shadow(card, 16.0, 0.8);
+        c.vgradient(card, if hovered { 0x242424 } else { 0x1d1d1d }, 0x141414, 16.0);
+        c.outline(card, if hovered { 0x3e3e3e } else { BORDER }, 16.0);
+        c.sheen(card, 16.0);
+        // Where this comes from, said plainly before anything else.
+        let label = if ad.house {
+            "ALLCORDS"
+        } else {
+            crate::lang::pick("SPONSORISÉ", "SPONSORED")
+        };
+        let chip_w = c.measure(label, 10, Weight::Bold) + 22;
+        let chip = Area::new(card.x + 18, card.y + 16, chip_w, 19);
+        c.round(chip, 0x101010, 0x383838, 9);
+        c.text(chip, label, 10, SOFT, true, true);
+        // The advertiser's own words: a title, the ad, and what it asks for.
+        let call = if narrow || ad.call.is_empty() {
+            0
+        } else {
+            c.measure(&ad.call, 12, Weight::Semibold) + 30
+        };
+        let tx = card.x + 18;
+        let tw = (card.right() - tx - 18 - call - if call > 0 { 14 } else { 0 }).max(60);
+        let mut ty = card.y + 42;
+        if !ad.headline.is_empty() {
+            c.write(
+                Area::new(tx, ty, tw, 20),
+                &ad.headline,
+                15,
+                TEXT,
+                Weight::Semibold,
+                Align::Left,
+                false,
+            );
+            ty += 24;
+        }
+        c.text(Area::new(tx, ty, tw, 36), &ad.body, 12, MUTED, false, true);
+        // The destination, so a click is never a surprise.
+        if !ad.domain.is_empty() {
+            c.text(
+                Area::new(tx, card.bottom() - 26, tw, 16),
+                &ad.domain,
+                10,
+                SOFT,
+                false,
+                false,
+            );
+        }
+        if call > 0 {
+            let pill = Area::new(card.right() - call - 18, card.y + card.h / 2 - 15, call, 30);
+            c.round(pill, if hovered { 0x2e2e2e } else { 0x1a1a1a }, 0x3e3e3e, 15);
+            c.write(
+                pill,
+                &ad.call,
+                12,
+                if hovered { TEXT } else { SOFT },
+                Weight::Semibold,
+                Align::Center,
+                false,
+            );
+        }
+        self.hits.push(Hit { area: card, action });
+        // The régie counts a view only once the panel has really been on screen.
+        crate::ads::painted();
+        card.bottom() + 12
+    }
+
     /// Two cards on the home page that explain where stereo audio and the
     /// Allcords extensions are switched on. Returns the y below them.
     fn home_guide(&self, c: &Canvas, left: i32, y: i32, inner_w: i32) -> i32 {
