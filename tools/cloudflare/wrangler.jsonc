@@ -1,14 +1,23 @@
-// Site allcords.com : application Cloudflare (fichiers statiques uniquement).
-// Utilisé par tools\publish.ps1. Le contenu publié est le dossier allcords-site.
+// Site allcords.com : application Cloudflare.
+// Utilisé par tools\publish.ps1 et le panel. Le contenu publié est le dossier allcords-site ;
+// worker.js passe devant chaque fichier (http -> https, en-têtes de sécurité).
 {
   "name": "late-lab-5f0c",
+  "main": "worker.js",
   "compatibility_date": "2026-12-13",
   "preview_urls": false,
   "routes": [
     { "pattern": "allcords.com", "custom_domain": true },
     { "pattern": "www.allcords.com", "custom_domain": true }
   ],
+  // Visit and download counters (see worker.js), read by the panel's Statistiques page.
+  "d1_databases": [
+    { "binding": "STATS", "database_name": "allcords-stats", "database_id": "a0587be2-df68-4574-86c8-10fa64cc590c" }
+  ],
   "assets": {
-    "directory": "../../allcords-site"
+    "directory": "../../allcords-site",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "not_found_handling": "404-page"
   }
 }

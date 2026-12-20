@@ -5,10 +5,12 @@
 #   .\tools\publish.ps1 -Init github:TonPseudo/allcords-releases
 #
 # À chaque nouvelle version (après avoir augmenté "version" dans rust\Cargo.toml) :
-#   .\tools\publish.ps1 -Notes "Ce qui change dans cette version"
+#   .\tools\publish.ps1 -Notes "Ce qui change dans cette version" -NotesEn "What changes`nOne line per change"
 param(
     [string]$Init,
     [string]$Notes = "",
+    # Nouveautés en anglais pour l'annonce Discord (une ligne par nouveauté).
+    [string]$NotesEn = "",
     # Dossier de ton site sur le PC : les fichiers y sont copiés au bon endroit.
     [string]$Site
 )
@@ -30,6 +32,9 @@ try {
         return
     }
 
+    # Published exes must not contain the local user folder (Rust embeds dependency
+    # paths for its error messages): it is replaced by "~".
+    $env:RUSTFLAGS = "--remap-path-prefix=$($env:USERPROFILE)=~"
     cargo test --release
     if ($LASTEXITCODE) { throw "Les tests échouent : rien n'est publié." }
     cargo build --release
@@ -73,6 +78,10 @@ try {
             & $tool check $version
             if ($LASTEXITCODE) { throw "La version en ligne ne passe pas la vérification." }
             Write-Host "Allcords $version est en ligne sur allcords.com. Les utilisateurs verront le bouton d'ici 30 minutes."
+            # Annonce sur le serveur Discord (panneau noir + ping du rôle des mises à jour).
+            # Un échec ici ne défait pas la publication.
+            try { & (Join-Path $PSScriptRoot "announce.ps1") -Version $version -Notes $(if ($NotesEn) { $NotesEn } else { $Notes }) }
+            catch { Write-Warning "Annonce Discord non envoyée : $($_.Exception.Message)" }
         } else {
             Write-Host "Dernière étape : mets en ligne le dossier $Site."
         }

@@ -49,6 +49,7 @@
             cb();
           } catch (e) {
             console.error("[Allcords plugin]", e);
+            api.log("erreur dans onApp :", (e && e.message) || e);
           }
           return;
         }
@@ -56,8 +57,25 @@
         setTimeout(wait, 100);
       })();
     },
-    // A monochrome, branded console line.
+    // A monochrome, branded console line, also kept in
+    // %LOCALAPPDATA%\Allcords\plugin.log: Allcords runs without DevTools, so
+    // that file is the only way to read what a plugin said.
     log: function () {
+      try {
+        var w = window.chrome && window.chrome.webview;
+        if (w) {
+          w.postMessage({
+            type: "plugin-log",
+            text: [].map.call(arguments, function (a) {
+              try {
+                return typeof a === "string" ? a : JSON.stringify(a);
+              } catch (e) {
+                return String(a);
+              }
+            }).join(" "),
+          });
+        }
+      } catch (e) {}
       try {
         console.log.apply(
           console,
@@ -79,6 +97,7 @@
           if (typeof def.start === "function") def.start(api);
         } catch (e) {
           console.error("[Allcords plugin " + (def.name || "?") + "]", e);
+          api.log("plugin " + (def.name || "?") + " a plante au demarrage :", (e && e.message) || e);
         }
       };
       if (def.waitForApp === false) {

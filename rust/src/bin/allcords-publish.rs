@@ -127,6 +127,8 @@ fn check(expected: Option<&str>) -> Result<()> {
     let public = signing::unhex(&read_trimmed(&crate_dir().join("update-public-key.txt")))?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(300)))
+        // The site leaves this check out of its download statistics.
+        .user_agent("Allcords-publish-check")
         .build()
         .into();
     // Cache-busting query: a CDN copy must not hide what is really published.

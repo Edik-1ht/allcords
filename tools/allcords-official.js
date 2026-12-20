@@ -15,6 +15,12 @@
     LOGO: "{{png:allcords-logo-64.png}}",
     SEEN: "allcords_official_opened_v1",
     BIO: "Official Allcords account. Welcome guide and news, stored on your PC only.",
+    INVITE: "alcds",
+    GUILD: "1570916001107673289",
+    JOIN_ASKED: "allcords_join_prompt_v1",
+    // Accounts that already had Allcords Plugins on get the invite as a local
+    // message in this DM instead of the card (stored time of that message).
+    JOIN_DM: "allcords_join_dm_v1",
 
     CONTENT: [
         "# Welcome to Allcords",
@@ -86,7 +92,7 @@
     channel() {
         if (this._channel) return this._channel;
         const user = this.user();
-        const raw = { id: this.CHANNEL, type: 1, recipients: [user], rawRecipients: [user], last_message_id: this.MESSAGE, is_spam: false, is_message_request: false };
+        const raw = { id: this.CHANNEL, type: 1, recipients: [user], rawRecipients: [user], last_message_id: this.joinDmTime() ? this.joinDmId(this.joinDmTime()) : this.MESSAGE, is_spam: false, is_message_request: false };
         try {
             const create = Vencord.Webpack.findByCode(".GUILD_TEXT]", "fromServer)");
             const c = create && create(raw);
@@ -102,6 +108,43 @@
         return raw;
     },
 
+    joinDmTime() {
+        try { const t = Number(this.store().getItem(this.JOIN_DM)); return t > 0 ? t : 0; } catch (e) { return 0; }
+    },
+
+    joinDmId(t) {
+        return String((BigInt(t) - 1420070400000n) << 22n);
+    },
+
+    joinDmRaw(t) {
+        let me = null;
+        try { me = Vencord.Webpack.Common.UserStore.getCurrentUser(); } catch (e) { }
+        const mention = me ? `<@${me.id}> ` : "";
+        const content = `${mention}**Join the Allcords server!**\nSupport, news, updates and plugin ideas: https://discord.gg/${this.INVITE}`;
+        return {
+            id: this.joinDmId(t), channel_id: this.CHANNEL,
+            author: { id: this.BOT, username: "allcords", discriminator: "0000", global_name: "Allcords", avatar: "allcords", bot: true, public_flags: (1 << 16) | (1 << 17) },
+            content, timestamp: new Date(t).toISOString(), edited_timestamp: null,
+            tts: false, mention_everyone: false,
+            mentions: me ? [{ id: me.id, username: me.username, discriminator: me.discriminator || "0", global_name: me.globalName ?? null, avatar: me.avatar ?? null }] : [],
+            mention_roles: [], attachments: [], embeds: [], pinned: false, type: 0, flags: 0
+        };
+    },
+
+    // Once per account that already had Allcords Plugins on: the invite arrives as a
+    // new message in the official DM and mentions the person. It stays on this PC.
+    pingServer() {
+        try {
+            if (this.store().getItem(this.JOIN_ASKED) || this.joinDmTime() || this.inServer()) return;
+            const t = Date.now();
+            this.store().setItem(this.JOIN_DM, String(t));
+            this._channel = null;
+            const raw = this.joinDmRaw(t);
+            this.refresh();
+            Vencord.Webpack.Common.FluxDispatcher.dispatch({ type: "MESSAGE_CREATE", channelId: this.CHANNEL, message: raw, optimistic: false, isPushNotification: false });
+        } catch (e) { }
+    },
+
     messages() {
         const raw = {
             id: this.MESSAGE, channel_id: this.CHANNEL,
@@ -110,11 +153,14 @@
             tts: false, mention_everyone: false, mentions: [], mention_roles: [], attachments: [], embeds: [],
             pinned: false, type: 0, flags: 0
         };
+        const list = [raw];
+        const t = this.joinDmTime();
+        if (t) list.unshift(this.joinDmRaw(t));
         try {
             const create = Vencord.Webpack.findByCode(".createFromServer(", ".isBlockedForMessage", "messageReference:");
-            if (create) return [create(raw)];
+            if (create) return list.map(m => create(m));
         } catch (e) { }
-        return [raw];
+        return list;
     },
 
     // --- Showing the DM -------------------------------------------------------------
@@ -161,13 +207,99 @@
     ready() {
         this.refresh();
         setTimeout(() => this.refresh(), 500);
+        clearTimeout(this._offer);
+        let known = false;
+        try { known = !!this.store().getItem(this.SEEN); } catch (e) { }
+        this._offer = setTimeout(() => { if (known) this.pingServer(); this.offerServer(); }, 6000);
         try {
-            if (localStorage.getItem(this.SEEN)) return;
-            localStorage.setItem(this.SEEN, String(Date.now()));
+            if (known) return;
+            this.store().setItem(this.SEEN, String(Date.now()));
             setTimeout(() => {
                 try { Vencord.Webpack.Common.NavigationRouter.transitionTo(`/channels/@me/${this.CHANNEL}`); } catch (e) { }
             }, 1500);
         } catch (e) { }
+    },
+
+    // --- Allcords server -------------------------------------------------------------
+    // The person joins through Discord's own invite window and confirms there:
+    // nothing joins a server on its own.
+
+    inServer() {
+        try { return !!Vencord.Webpack.Common.GuildStore.getGuild(this.GUILD); } catch (e) { return false; }
+    },
+
+    API: "https://allcords.com/api/join",
+
+    // Discord removes window.localStorage once it has loaded; the engine keeps a copy.
+    store() {
+        return Vencord.Util?.localStorage || window.localStorage;
+    },
+
+    // One line in Allcords' local log (stream.log), to follow the invite steps.
+    log(line) {
+        try { window.chrome?.webview?.postMessage({ type: "allcords-log", line: String(line) }); } catch (e) { }
+    },
+
+    toast(message, failure) {
+        try {
+            const { Toasts } = Vencord.Webpack.Common;
+            Toasts.show({ message, type: failure ? Toasts.Type.FAILURE : Toasts.Type.SUCCESS, id: Toasts.genId() });
+        } catch (e) { }
+    },
+
+    openInvite() {
+        try { Vencord.Util.openInviteModal(this.INVITE).catch(() => window.open("https://discord.gg/" + this.INVITE, "_blank")); }
+        catch (e) { window.open("https://discord.gg/" + this.INVITE, "_blank"); }
+    },
+
+    // Discord's own "Authorize" window for the Allcords bot. Only if the person clicks
+    // Authorize does the bot add them to the Allcords server (allcords.com/api/join,
+    // which keeps nothing). If that service is off, the usual invite window opens.
+    async joinServer() {
+        try { this.store().setItem(this.JOIN_ASKED, "joined"); } catch (e) { }
+        let config = null;
+        try {
+            const r = await fetch(this.API + "/config", { cache: "no-store" });
+            if (r.ok) config = await r.json();
+        } catch (e) { this.log("join: config unreachable " + e); }
+        const { OAuth2AuthorizeModal, React, NavigationRouter } = Vencord.Webpack.Common;
+        this.log(`join: config ${config?.clientId ? "ok" : "missing"}, modal ${!!OAuth2AuthorizeModal}, openModal ${!!Vencord.Util.openModal}`);
+        if (!config?.clientId || !OAuth2AuthorizeModal || !Vencord.Util.openModal) return this.openInvite();
+        Vencord.Util.openModal(props => React.createElement(OAuth2AuthorizeModal, {
+            ...props,
+            scopes: config.scopes,
+            responseType: "code",
+            redirectUri: config.redirectUri,
+            permissions: 0n,
+            clientId: config.clientId,
+            cancelCompletesFlow: false,
+            callback: async ({ location }) => {
+                try {
+                    const code = new URL(location).searchParams.get("code");
+                    if (!code) return;
+                    const r = await fetch(this.API, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code }) });
+                    const res = await r.json().catch(() => ({}));
+                    if (!r.ok || !res.ok) throw new Error(res.error || r.status);
+                    this.toast(res.joined ? "Welcome to the Allcords server!" : "You're already in the Allcords server.");
+                    setTimeout(() => { try { NavigationRouter.transitionToGuild(this.GUILD); } catch (e) { } }, 800);
+                } catch (e) {
+                    this.log("join: failed " + e);
+                    this.toast("Couldn't join automatically, opening the invite.", true);
+                    this.openInvite();
+                }
+            }
+        }));
+    },
+
+    // Once per account, when Allcords Plugins are on: Discord's "Authorize Nolive" window
+    // opens by itself. The person joins only if they click Authorize; closing it
+    // means "no" and it never comes back on this account.
+    offerServer() {
+        try {
+            this.log(`join: check asked=${this.store().getItem(this.JOIN_ASKED)} inServer=${this.inServer()}`);
+            if (this.store().getItem(this.JOIN_ASKED) || this.inServer()) return;
+        } catch (e) { return; }
+        this.joinServer();
     },
 
     // --- Store hooks (restored on stop) ------------------------------------------
@@ -190,6 +322,20 @@
             return [typeof list[0] === "string" || !list.length ? CH : self.channel(), ...rest];
         };
 
+        // Joining a server by invite: when Discord refuses, the reason goes to the local log
+        // (status, Discord's error code, whether a captcha was asked). Nothing else is kept.
+        this.wrap(Vencord.Webpack.Common.RestAPI, "post", f => function (opts) {
+            const result = f.apply(this, arguments);
+            const url = String(opts?.url ?? "");
+            const invite = /^\/invites\/([\w-]{1,40})$/.exec(url)?.[1];
+            if (invite && result?.then) result.then(
+                () => self.log(`invite: ${invite} accepted`),
+                e => {
+                    const b = e?.body || {};
+                    self.log(`invite: ${invite} refused status=${e?.status ?? "?"} code=${b.code ?? "-"} captcha=${b.captcha_key || b.captcha_sitekey ? "yes" : "no"} ${String(b.message || e?.message || "").slice(0, 80)}`);
+                });
+            return result;
+        });
         this.wrap(UserStore, "getUser", f => function (id) { return id === BOT ? self.user() : f.apply(this, arguments); });
         this.wrap(UserStore, "getUsers", f => function () { return { ...(f.apply(this, arguments) || {}), [BOT]: self.user() }; });
 
@@ -264,6 +410,7 @@
     },
 
     stop() {
+        clearTimeout(this._offer);
         (this._undo || []).forEach(undo => { try { undo(); } catch (e) { } });
         this._undo = [];
     }

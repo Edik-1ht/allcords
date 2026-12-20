@@ -53,6 +53,30 @@
       return lines.join('\r\n');
     }).join('');
   };
+  // What the encoder gives up when Discord's bitrate is short follows the rate
+  // chosen in Allcords: 60 i/s keeps every frame (fluid), 15 i/s keeps full
+  // detail (text), 30 i/s balances both. Discord asks for full detail always,
+  // which turns a short bitrate into dropped frames. The bitrate is untouched.
+  const degradationFor = track => {
+    for (const current of sharing.values()) if (current.track === track) return current.degradation;
+    return null;
+  };
+  const senderProto = window.RTCRtpSender?.prototype;
+  const setParams = senderProto?.setParameters;
+  if (typeof setParams === 'function') {
+    senderProto.setParameters = function(parameters, ...rest) {
+      try {
+        const wanted = degradationFor(this.track);
+        if (wanted && parameters && typeof parameters === 'object') parameters.degradationPreference = wanted;
+      } catch (_) {}
+      return setParams.call(this, parameters, ...rest);
+    };
+  }
+  function applyDegradation(sender, params) {
+    const wanted = degradationFor(sender.track);
+    if (!wanted || params.degradationPreference === wanted || !params.encodings?.length) return;
+    sender.setParameters({...params, degradationPreference: wanted}).catch(() => {});
+  }
   if (peerProto && typeof peerProto.setRemoteDescription === 'function') {
     const setRemote = peerProto.setRemoteDescription;
     peerProto.setRemoteDescription = function(description, ...rest) {
@@ -78,6 +102,7 @@
         for (const sender of senders) {
           const report = await sender.getStats();
           const params = sender.getParameters?.() || {};
+          applyDegradation(sender, params);
           for (const stat of report.values()) {
             if (stat.type !== 'outbound-rtp') continue;
             const before = previous.get(sender)?.[stat.ssrc];
@@ -113,21 +138,29 @@
   // Fit the resolution to the bitrate Discord grants, as its own app does: below
   // a certain number of bits per pixel the encoder drops frames instead. Lower at
   // once, raise only after two reports in a row. 'Texte' (15 i/s) keeps full size.
+  // The frame rate Discord allows (it may cap a 60 i/s choice at 30) sets both the
+  // bits per pixel and the capture pace: frames captured beyond it would be dropped
+  // unevenly by the encoder, which looks jerky.
   const HEIGHTS = [1080, 720, 540, 480, 360];
   function adaptHeight(current, kbps, fps) {
     const chosen = current.fps || 30;
+    const rate = Math.min(Math.round(fps) || chosen, chosen);
+    if (rate >= 5 && rate !== (current.rate || chosen)) {
+      current.rate = rate;
+      host.postMessage({type:'capture-size', request:current.request, height:current.height || 1080, fps:rate});
+    }
     if (!kbps || chosen <= 15) return;
-    const bitsPerPixel = chosen >= 60 ? 0.075 : 0.05;
-    const pixels = kbps * 1000 / (Math.min(fps || chosen, chosen) * bitsPerPixel);
+    const bitsPerPixel = rate >= 60 ? 0.075 : 0.05;
+    const pixels = kbps * 1000 / (rate * bitsPerPixel);
     const ideal = Math.sqrt(pixels * 9 / 16);
     const height = HEIGHTS.find(h => h <= ideal) || 360;
     const now = current.height || 1080;
     if (height < now) {
       current.height = height; current.raise = 0;
-      host.postMessage({type:'capture-size', request:current.request, height});
+      host.postMessage({type:'capture-size', request:current.request, height, fps:current.rate || chosen});
     } else if (height > now && ++current.raise >= 2) {
       current.height = height; current.raise = 0;
-      host.postMessage({type:'capture-size', request:current.request, height});
+      host.postMessage({type:'capture-size', request:current.request, height, fps:current.rate || chosen});
     } else if (height === now) {
       current.raise = 0;
     }
@@ -147,6 +180,10 @@
       clearInterval(current.watchdog);
       try { current.originalStop(); } catch (_) {}
       if (current.writer) current.writer.abort().catch(() => {});
+      if (current.audioTrack) {
+        try { current.audioTrack.stop(); } catch (_) {}
+        current.audioWriter.abort().catch(() => {});
+      }
     }
     if (send) notify('capture-stop', request);
   }
@@ -173,8 +210,35 @@
     if (data?.type === 'native-capture-end' && typeof data.request === 'string')
       stop(data.request, data.message, false);
   });
+  // The PC's sound (Allcords and the call excluded), 20 ms per buffer, written to the
+  // audio track that goes with the shared picture.
+  function playAudio(event, data) {
+    const buffer = event.getBuffer();
+    let audio;
+    try {
+      const current = sharing.get(data.request);
+      const {frames, channels, rate} = data;
+      if (!current?.audioWriter || !Number.isInteger(frames) || frames < 1 || frames > 4800 ||
+          (channels !== 1 && channels !== 2) || rate !== 48000 ||
+          buffer.byteLength !== frames * channels * 4) return;
+      const now = performance.now() * 1000;
+      // Keep the sound on the same clock as the picture; re-anchor after a pause.
+      if (!current.audioTime || Math.abs(current.audioTime - now) > 200000) current.audioTime = now;
+      audio = new AudioData({format:'f32', sampleRate:rate, numberOfFrames:frames,
+        numberOfChannels:channels, timestamp:Math.round(current.audioTime), data:new Float32Array(buffer)});
+      current.audioTime += frames * 1e6 / rate;
+      if ((current.audioWriter.desiredSize ?? 1) < -10) return;
+      current.audioWriter.write(audio).catch(() => {});
+      audio = null;
+    } catch (_) {
+    } finally {
+      if (audio) audio.close();
+      try { host.releaseBuffer(buffer); } catch (_) {}
+    }
+  }
   host.addEventListener('sharedbufferreceived', async event => {
     const data = event.additionalData;
+    if (data?.type === 'native-capture-audio') return playAudio(event, data);
     if (data?.type !== 'native-capture-frame') return;
     const buffer = event.getBuffer();
     const request = data.request;
@@ -217,10 +281,18 @@
         // 60 i/s keeps motion fluid (lower resolution), 15 i/s keeps text sharp
         // (fewer frames), 30 i/s balances both.
         try { track.contentHint = data.fps >= 60 ? 'motion' : data.fps <= 15 ? 'detail' : ''; } catch (_) {}
+        let audioTrack = null, audioWriter = null;
+        if (data.audio && typeof MediaStreamTrackGenerator === 'function' && typeof AudioData === 'function') {
+          try {
+            audioTrack = new MediaStreamTrackGenerator({kind:'audio'});
+            audioWriter = audioTrack.writable.getWriter();
+          } catch (_) { audioTrack = audioWriter = null; }
+        }
         const originalStop = track.stop.bind(track);
         const nativeSettings = track.getSettings.bind(track);
-        const current = {request, track, writer, canvas, context, originalStop, width, height, surface:data.surface,
+        const current = {request, track, writer, audioTrack, audioWriter, canvas, context, originalStop, width, height, surface:data.surface,
           fps:data.fps || 30, raise:0,
+          degradation:data.fps >= 60 ? 'maintain-framerate' : data.fps <= 15 ? 'maintain-resolution' : 'balanced',
           watchdog:setInterval(() => {
             if (track.readyState === 'ended') stop(request, '', true);
           }, 1000)};
@@ -285,7 +357,7 @@
         clearTimeout(pending.timeout);
         const resolve = pending.resolve;
         pending = null;
-        resolve(new MediaStream([current.track]));
+        resolve(new MediaStream(current.audioTrack ? [current.track, current.audioTrack] : [current.track]));
         notify('capture-ready', request);
       }
     } catch (err) {

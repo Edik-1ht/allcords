@@ -411,6 +411,8 @@ pub struct Capture {
     signal: Signal,
     /// Highest output height Discord's bitrate allows right now (0: no limit).
     height_limit: Arc<std::sync::atomic::AtomicU32>,
+    /// Highest frame rate Discord sends right now (0: no limit).
+    fps_limit: Arc<std::sync::atomic::AtomicU32>,
 }
 impl Capture {
     pub fn start(source: Source, key: Key, quality: Quality, proxy: EventLoopProxy<Event>) -> Self {
@@ -422,6 +424,8 @@ impl Capture {
         let worker_signal = signal.clone();
         let height_limit = Arc::new(std::sync::atomic::AtomicU32::new(0));
         let worker_limit = height_limit.clone();
+        let fps_limit = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let worker_fps = fps_limit.clone();
         let spawned = std::thread::Builder::new().name("allcords-capture".into()).spawn(move || {
             let result = run(
                 &source,
@@ -432,6 +436,7 @@ impl Capture {
                 &worker_waiting,
                 &worker_signal,
                 &worker_limit,
+                &worker_fps,
             );
             let _ = proxy.send_event(Event::CaptureEnded(
                 key,
@@ -446,10 +451,12 @@ impl Capture {
             waiting,
             signal,
             height_limit,
+            fps_limit,
         }
     }
-    pub fn limit_height(&self, height: u32) {
+    pub fn limit(&self, height: u32, fps: u32) {
         self.height_limit.store(height, Ordering::Release);
+        self.fps_limit.store(fps, Ordering::Release);
     }
     pub fn acknowledge(&self) {
         self.waiting.store(false, Ordering::Release);
@@ -833,6 +840,12 @@ unsafe fn read_frame(
     })
 }
 
+/// Time between frames: the chosen rate, or Discord's lower limit (0: none).
+fn pace(chosen: u32, limit: u32) -> Duration {
+    let rate = if limit == 0 { chosen } else { chosen.min(limit) }.max(1);
+    Duration::from_micros(1_000_000 / u64::from(rate))
+}
+
 fn run(
     source: &Source,
     key: &Key,
@@ -842,6 +855,7 @@ fn run(
     waiting: &AtomicBool,
     signal: &Signal,
     height_limit: &std::sync::atomic::AtomicU32,
+    fps_limit: &std::sync::atomic::AtomicU32,
 ) -> Result<()> {
     let _apartment = Apartment::start()?;
     ensure!(quality.valid(), "Qualité de capture invalide.");
@@ -918,7 +932,7 @@ fn run(
     let result = (|| -> Result<()> {
         let mut staging = None;
         let mut converter = Converter::default();
-        let interval = Duration::from_micros(1_000_000 / u64::from(quality.fps));
+        let mut interval;
         // Accept a frame slightly early so a source at the same rate is not halved.
         let slack = Duration::from_millis(3);
         let mut next = Instant::now();
@@ -967,6 +981,7 @@ fn run(
             } else {
                 blocked = None;
             }
+            interval = pace(quality.fps, fps_limit.load(Ordering::Acquire));
             // Keep only the newest frame: an older one would add latency.
             while let Ok(frame) = pool.TryGetNextFrame() {
                 if let Some(old) = held.replace(frame) {
@@ -1076,6 +1091,14 @@ fn run(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_capture_follows_the_rate_discord_sends() {
+        use std::time::Duration;
+        assert_eq!(super::pace(60, 0), Duration::from_micros(16_666));
+        assert_eq!(super::pace(60, 30), Duration::from_micros(33_333));
+        // A limit above the chosen rate does not speed the capture up.
+        assert_eq!(super::pace(30, 60), Duration::from_micros(33_333));
+    }
     use super::*;
     #[test]
     fn gpu_converter_produces_studio_range_nv12() {

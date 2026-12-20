@@ -215,6 +215,18 @@
       "all": false
     },
     {
+      "note": "Réglages > bouton Discord Server : ouvre l'invitation officielle du serveur Allcords",
+      "old": "o(Ru,{Icon:Cee,text:\"Discord Server\",disabled:!0})",
+      "new": "o(Ru,{Icon:Cee,text:\"Discord Server\",action:()=>Vencord.Plugins.plugins.AllcordsOfficial.joinServer()})",
+      "all": false
+    },
+    {
+      "note": "BigFileUpload : envois GoFile / Litterbox / Catbox / personnalisé depuis la page (pas d'app Discord de bureau)",
+      "old": "HK=VencordNative.pluginHelpers.BigFileUpload,",
+      "new": "HK=VencordNative.pluginHelpers.BigFileUpload||{{file:bigfileupload-web.js}},",
+      "all": false
+    },
+    {
       "note": "Reload Plugins : rouvre le compte pour relire le dossier des plugins (confirmation si en appel)",
       "old": "onClick:async()=>{await I3(),F(\"User plugins reloaded\",C.Type.SUCCESS)}",
       "new": "onClick:async()=>{if(window.AllcordsPluginsFolder){window.AllcordsPluginsFolder.reload().catch(()=>F(\"Rechargement impossible.\",C.Type.FAILURE));return}await I3(),F(\"User plugins reloaded\",C.Type.SUCCESS)}"
@@ -223,6 +235,31 @@
       "note": "Liste User Plugins : plugins du dossier Allcords avec un bouton Activer / Désactiver",
       "old": "fo.length>0||kr.length>0?o(\"div\",{className:mr(\"grid\")},[...fo,...kr]):",
       "new": "window.AllcordsPluginsFolder||fo.length>0||kr.length>0?o(\"div\",null,window.AllcordsPluginsFolder?o(\"div\",{style:{marginBottom:16},ref:e=>{e&&!e.__ac&&window.AllcordsPluginsFolder&&(e.__ac=1,window.AllcordsPluginsFolder.render(e))}}):null,fo.length>0||kr.length>0?o(\"div\",{className:mr(\"grid\")},[...fo,...kr]):null):"
+    },
+    {
+      "note": "AutoCorrect : 4 s d'attente, trop court quand Groq repasse d'un modele a l'autre",
+      "old": "timeoutMs:4e3,immediate:!0",
+      "new": "timeoutMs:12e3,immediate:!0"
+    },
+    {
+      "note": "AutoCorrect : dire pourquoi rien n'a ete corrige (les devtools sont desactives, la console est invisible)",
+      "old": "catch(h){return console.warn(\"[AutoCorrect] Fast correction fallback:\",h?.message||h),e}",
+      "new": "catch(h){let acm=String(h?.message||h);return console.warn(\"[AutoCorrect] Fast correction fallback:\",acm),F(\"AutoCorrect \\u2014 \"+acm,\"failure\"),e}"
+    },
+    {
+      "note": "AutoCorrect : reponse vide du modele, signalee et non mise en cache",
+      "old": "if(!h||typeof h!=\"string\")return RT(c,e),e;",
+      "new": "if(!h||typeof h!=\"string\")return F(\"AutoCorrect \\u2014 r\\u00e9ponse vide du mod\\u00e8le\",\"failure\"),e;"
+    },
+    {
+      "note": "AutoCorrect : correction refusee par les garde-fous ; seul \"rien a changer\" reste en cache",
+      "old": "||v.length>e.length*2.5||v.length<e.length*.35)return RT(c,e),e;",
+      "new": "||v.length>e.length*2.5||v.length<e.length*.35)return v===e?(RT(c,e),e):(F(\"AutoCorrect \\u2014 correction refus\\u00e9e (longueur ou mot prot\\u00e9g\\u00e9)\",\"failure\"),e);"
+    },
+    {
+      "note": "AutoCorrect : correction refusee parce que trop de mots changent en mode prudent",
+      "old": "if(Math.abs(P-w)>Math.max(1,Math.floor(w*.2)))return RT(c,e),e}",
+      "new": "if(Math.abs(P-w)>Math.max(1,Math.floor(w*.2)))return F(\"AutoCorrect \\u2014 correction refus\\u00e9e (trop de mots chang\\u00e9s)\",\"failure\"),e}"
     }
   ],
   "rebrand": {

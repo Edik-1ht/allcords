@@ -95,7 +95,8 @@ fn data_uri(path: &Path) -> Option<String> {
 ///
 /// Only the main screen (`baseLayer`) is made translucent. Profiles, popouts,
 /// menus, modals and settings live outside it, so they keep Discord's own
-/// opaque colors. The image sits on its own GPU layer (no `background-attachment:
+/// opaque colors. The command and mention suggestions above the message box are
+/// inside it, so they are made opaque again. The image sits on its own GPU layer (no `background-attachment:
 /// fixed`, which forces repaints while scrolling).
 fn css(data_uri: &str) -> String {
     const SURFACES: &str = "\
@@ -127,6 +128,7 @@ fn css(data_uri: &str) -> String {
 [class*=\"baseLayer_\"] :is(.theme-dark,.theme-darker,.theme-light,.theme-midnight){{{SURFACES}}}\
 html,body,#app-mount,[class*=\"appMount\"],[class*=\"appAsidePanelWrapper\"],[class*=\"notAppAsidePanel\"],[class*=\"app_\"],[class*=\"layers_\"],[class*=\"baseLayer_\"],\
 [class*=\"app_\"]>[class^=\"bg_\"],[class*=\"app_\"]>[class*=\" bg_\"]{{background-color:transparent !important;}}\
+[class*=\"baseLayer_\"] :is([class*=\"autocomplete_\"],[class*=\"autocompleteAttached_\"]){{background-color:#111 !important;}}\
 #app-mount::before{{\
 content:\"\" !important;position:fixed !important;inset:0 !important;z-index:-1 !important;pointer-events:none !important;\
 background:linear-gradient(rgba(0,0,0,.12),rgba(0,0,0,.24)),url(\"{data_uri}\") center/cover no-repeat !important;\
@@ -264,6 +266,7 @@ mod tests {
         assert!(script.contains("data:image/jpeg;base64,"), "image embarquée en JPEG");
         assert!(script.contains("allcords-background"));
         assert!(script.contains("#app-mount::before"));
+        assert!(script.contains("autocomplete_"), "suggestions de commandes opaques");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

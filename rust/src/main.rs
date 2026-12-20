@@ -1,14 +1,22 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod ai;
 mod background;
 mod browser;
 mod capture;
+mod christmas_lights;
+mod csp;
 mod native_shell;
+mod network;
 mod overlay;
 mod permissions;
 mod profiles;
 mod signing;
 mod terms;
+mod audio;
+mod lang;
+mod tray;
+mod translate;
 mod tsx;
 mod updater;
 mod vencord;
@@ -35,12 +43,15 @@ use tao::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND},
+        Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, WAIT_OBJECT_0},
         Graphics::Dwm::{
             DWMWA_BORDER_COLOR, DWMWA_CAPTION_COLOR, DWMWA_TEXT_COLOR,
             DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
         },
-        System::Threading::CreateMutexW,
+        System::Threading::{
+            CreateEventW, CreateMutexW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent,
+            WaitForSingleObject,
+        },
         UI::{
             Shell::ShellExecuteW,
             WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW, SW_SHOWNORMAL},
@@ -51,6 +62,10 @@ use windows::{
 use wry::{Rect, WebContext, WebView, WebViewExtWindows};
 
 const LOGO: &[u8] = include_bytes!("../assets/logo.png");
+/// Logo with a Santa hat, shown during the Christmas season.
+const LOGO_CHRISTMAS: &[u8] = include_bytes!("../assets/logo-christmas.png");
+/// Decorated tree of the home page during the Christmas season.
+const CHRISTMAS_TREE: &[u8] = include_bytes!("../assets/christmas-tree.png");
 const HEADER_HEIGHT: i32 = 46;
 const MIN_WIDTH: f64 = 480.0;
 const MIN_HEIGHT: f64 = 400.0;
@@ -70,10 +85,20 @@ const LOW_MEMORY_DELAY: Duration = Duration::from_secs(30);
 /// finish its pending storage writes before WebView2 closes the view.
 const RETIRE_DELAY: Duration = Duration::from_millis(2500);
 
+/// Projects the extension engine is built from (see NOTICE), shown on the home banner.
+pub const CREDITS: [(&str, &str); 3] = [
+    ("Nightcord", "https://source.nightcord.st/nightcord/nightcord"),
+    ("Equicord", "https://github.com/Equicord/Equicord"),
+    ("Vencord", "https://github.com/Vendicated/Vencord"),
+];
+
 enum Command {
     Home,
     Open {
         id: String,
+    },
+    OpenCredit {
+        index: u8,
     },
     Add,
     Overlay {
@@ -103,9 +128,9 @@ enum Command {
     StartNativeCapture {
         source: capture::Source,
         quality: capture::Quality,
+        audio: bool,
     },
     CancelNativeCapture,
-    StandardCapture,
     StopNativeCapture,
     PermissionDecision {
         request: String,
@@ -127,6 +152,8 @@ enum Event {
     Link(String, u64, String),
     /// "Reload Plugins": recreate the account's view so the plugins folder is read again.
     ReloadPlugins(String, u64),
+    /// A translation service's answer for an account's mod (translate.rs).
+    TranslateReply(String, u64, serde_json::Value),
     Picker,
     AccountRead(String, u64, String),
     AvatarReady(String, Option<native_shell::Picture>),
@@ -134,11 +161,13 @@ enum Event {
     CaptureRequested(capture::Key),
     CaptureBypassed(String, u64),
     CaptureAcknowledged(capture::Key),
-    CaptureLimit(capture::Key, u32),
+    CaptureLimit(capture::Key, u32, u32),
     CaptureReady(capture::Key),
     CaptureRetire(capture::Key),
     CaptureStopped(capture::Key),
     CaptureFrame(capture::Key, capture::Frame),
+    /// 20 ms of the PC's sound (stereo f32, 48 kHz) for a native capture.
+    CaptureAudio(capture::Key, Vec<f32>),
     CaptureEnded(capture::Key, Option<String>),
     CaptureNavigation(String, u64),
     CapturePreview(capture::Key, usize, capture::Frame),
@@ -147,6 +176,10 @@ enum Event {
     UpdateAvailable(updater::Release),
     UpdateProgress(String, u8),
     UpdateDownloaded(String, std::result::Result<PathBuf, String>),
+    /// A click on the notification-area icon.
+    Tray(tray::Action),
+    /// Allcords was started again while already running: show this window.
+    ShowRequested,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -193,6 +226,8 @@ struct NativeCapture {
     quality: capture::Quality,
     ready: bool,
     retiring: bool,
+    /// The PC's sound, when the picker's Audio switch is on.
+    audio: Option<audio::Loopback>,
 }
 
 struct BrowserTab {
@@ -234,6 +269,9 @@ struct App {
     /// Views leaving Discord, kept alive until their deadline.
     retiring: Vec<(BrowserTab, Instant)>,
     exiting: bool,
+    /// Icon next to the clock; closing the window keeps Allcords running there.
+    tray: Option<tray::Tray>,
+    data_folder: PathBuf,
     resume_pages: HashMap<String, String>,
     shell: native_shell::NativeShell,
     browser_context: WebContext,
@@ -275,6 +313,8 @@ impl App {
             tabs: HashMap::new(),
             retiring: Vec::new(),
             exiting: false,
+            tray: None,
+            data_folder: directory.parent().map(Path::to_path_buf).unwrap_or_default(),
             resume_pages: HashMap::new(),
             shell,
             browser_context: WebContext::new(Some(directory.clone())),
@@ -304,6 +344,12 @@ impl App {
     fn handle(&mut self, event: Event) -> Result<()> {
         match event {
             Event::Shell(command) => self.command(command)?,
+            Event::Tray(tray::Action::Open) | Event::ShowRequested => self.show_window(),
+            Event::Tray(tray::Action::Quit) => {
+                if self.deleting.is_none() && !self.exiting {
+                    self.begin_exit();
+                }
+            }
             Event::UpdateAvailable(release) => {
                 let busy = self.update.as_ref().is_some_and(|(_, status)| {
                     matches!(status, updater::Status::Downloading(_) | updater::Status::Ready)
@@ -551,9 +597,9 @@ impl App {
                     active.worker.acknowledge();
                 }
             }
-            Event::CaptureLimit(key, height) => {
+            Event::CaptureLimit(key, height, fps) => {
                 if let Some(active) = self.captures.get(&key) {
-                    active.worker.limit_height(height);
+                    active.worker.limit(height, fps);
                 }
             }
             Event::CaptureReady(key) => {
@@ -585,6 +631,11 @@ impl App {
                     self.stop_capture_key(&key, "Source remplacée.");
                 }
             }
+            Event::TranslateReply(id, generation, reply) => {
+                if let Some(tab) = self.tabs.get(&id).filter(|tab| tab.generation == generation) {
+                    browser::post_message(&tab.web, &reply);
+                }
+            }
             Event::CameraFailed(id, generation, message) => {
                 if self.active.as_deref() == Some(&id)
                     && self.tabs.get(&id).is_some_and(|tab| tab.generation == generation)
@@ -614,6 +665,14 @@ impl App {
                     self.render();
                 }
             }
+            Event::CaptureAudio(key, samples) => {
+                // A lost sound chunk is only a short gap: the picture keeps going.
+                if self.captures.get(&key).is_some_and(|active| active.audio.is_some()) {
+                    if let Some(tab) = self.capture_tab(&key) {
+                        let _ = browser::post_capture_audio(&tab.web, &key, &samples);
+                    }
+                }
+            }
             Event::CapturePreview(key, index, frame) => {
                 if self.pending_capture.as_ref() == Some(&key) {
                     self.shell.share_preview(index, frame);
@@ -631,6 +690,7 @@ impl App {
                                 &frame,
                                 active.source.surface(),
                                 active.quality.fps,
+                                active.audio.is_some(),
                             )
                         });
                     if let Err(error) = result {
@@ -693,6 +753,20 @@ impl App {
         match command {
             Command::Home => self.home(),
             Command::Open { id } => self.open(id)?,
+            Command::OpenCredit { index } => {
+                if let Some((_, url)) = CREDITS.get(usize::from(index)) {
+                    unsafe {
+                        ShellExecuteW(
+                            None,
+                            w!("open"),
+                            &HSTRING::from(*url),
+                            PCWSTR::null(),
+                            PCWSTR::null(),
+                            SW_SHOWNORMAL,
+                        );
+                    }
+                }
+            }
             Command::Add => {
                 let id = self.profiles.add()?;
                 self.open(id)?;
@@ -762,16 +836,11 @@ impl App {
                 }
             }
             Command::CancelNativeCapture => self.cancel_capture(),
-            Command::StandardCapture => {
-                if let Some(key) = self.pending_capture.take() {
-                    self.preview_job = None;
-                    self.set_native_capture(&key.profile, false)?;
-                    self.reject_capture(&key,"Relance Partager l'écran pour utiliser le sélecteur standard avec l'audio.");
-                    self.shell
-                        .notice("Partage standard activé. Relance le partage dans Discord.".into());
-                }
-            }
-            Command::StartNativeCapture { source, quality } => {
+            Command::StartNativeCapture {
+                source,
+                quality,
+                audio,
+            } => {
                 if let Some(key) = self.pending_capture.take() {
                     self.preview_job = None;
                     if self.active.as_deref() == Some(&key.profile)
@@ -795,6 +864,13 @@ impl App {
                             quality,
                             self.proxy.clone(),
                         );
+                        let audio = audio.then(|| {
+                            let proxy = self.proxy.clone();
+                            let key = key.clone();
+                            audio::Loopback::start(move |samples| {
+                                let _ = proxy.send_event(Event::CaptureAudio(key.clone(), samples));
+                            })
+                        });
                         self.captures.insert(
                             key.clone(),
                             NativeCapture {
@@ -804,6 +880,7 @@ impl App {
                                 quality,
                                 ready: false,
                                 retiring: false,
+                                audio,
                             },
                         );
                         self.render();
@@ -1142,8 +1219,38 @@ impl App {
         self.retiring.retain(|(_, deadline)| *deadline > now);
     }
 
+    /// The window's close button: Allcords keeps running next to the clock, like Discord.
+    fn hide_to_tray(&mut self) {
+        if self.tray.is_none() {
+            self.begin_exit();
+            return;
+        }
+        self.window.set_visible(false);
+        let hint = self.data_folder.join("background-hint");
+        if !hint.exists() {
+            let _ = std::fs::write(&hint, b"1");
+            if let Some(tray) = &self.tray {
+                tray.balloon(
+                    lang::tr("Allcords tourne en arrière-plan"),
+                    lang::tr("Clique sur l'icône pour le rouvrir. Clic droit › Quitter pour le fermer."),
+                );
+            }
+        }
+    }
+
+    fn show_window(&mut self) {
+        if self.exiting {
+            return;
+        }
+        self.window.set_visible(true);
+        self.window.set_minimized(false);
+        self.window.set_focus();
+        self.resize();
+    }
+
     fn begin_exit(&mut self) {
         self.exiting = true;
+        self.tray = None;
         self.window.set_visible(false);
         self.cancel_capture();
         let ids: Vec<_> = self.tabs.keys().cloned().collect();
@@ -1564,12 +1671,58 @@ pub(crate) fn dark_title_bar(window: &Window) {
     }
 }
 
+const SHOW_EVENT: PCWSTR = w!(r"Local\Allcords.Show");
+const QUIT_EVENT: PCWSTR = w!(r"Local\Allcords.Quit");
+
+/// A second start of Allcords sets the show event (the running one shows its window);
+/// `Allcords.exe --quit` sets the quit event (it closes gently, as "Quitter" does).
+fn listen_for_show(proxy: tao::event_loop::EventLoopProxy<Event>) {
+    for (name, make) in [(SHOW_EVENT, (|| Event::ShowRequested) as fn() -> Event), (QUIT_EVENT, || Event::Tray(tray::Action::Quit))] {
+        let event = unsafe { CreateEventW(None, false, false, name) };
+        let Ok(event) = event else { continue };
+        let raw = event.0 as usize;
+        let proxy = proxy.clone();
+        std::thread::spawn(move || loop {
+            let handle = HANDLE(raw as _);
+            if unsafe { WaitForSingleObject(handle, INFINITE) } != WAIT_OBJECT_0 {
+                break;
+            }
+            if proxy.send_event(make()).is_err() {
+                break;
+            }
+        });
+    }
+}
+
+/// `Allcords.exe --quit`: asks the running Allcords to close. True when the flag was given.
+fn quit_running() -> bool {
+    if !env::args().skip(1).any(|arg| arg == "--quit") {
+        return false;
+    }
+    unsafe {
+        if let Ok(quit) = OpenEventW(EVENT_MODIFY_STATE, false, QUIT_EVENT) {
+            let _ = SetEvent(quit);
+            let _ = CloseHandle(quit);
+        }
+    }
+    true
+}
+
 fn run() -> Result<()> {
+    if quit_running() {
+        return Ok(());
+    }
     // Started by an update: let the previous Allcords finish closing first.
     let updated = updater::after_update();
     let instance = unsafe {
         let mutex = Instance(CreateMutexW(None, false, w!(r"Local\Allcords.Desktop"))?);
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            // Already running (maybe in the background): ask it to show its window.
+            if let Ok(show) = OpenEventW(EVENT_MODIFY_STATE, false, SHOW_EVENT) {
+                let _ = SetEvent(show);
+                let _ = CloseHandle(show);
+                return Ok(());
+            }
             bail!("Allcords est déjà ouvert.");
         }
         mutex
@@ -1596,14 +1749,37 @@ fn run() -> Result<()> {
         .with_visible(false)
         .build(&event_loop)?;
     dark_title_bar(&window);
+    lang::load(&directory);
+    network::load(&directory);
     let mut app = App::new(window, &directory, event_loop.create_proxy())?;
+    let proxy = event_loop.create_proxy();
+    app.tray = tray::Tray::new(move |action| {
+        let _ = proxy.send_event(Event::Tray(action));
+    })
+    .ok();
+    listen_for_show(event_loop.create_proxy());
+    tray::desktop_shortcut_once(&directory);
     app.render();
     app.window.set_visible(true);
     updater::spawn_checker(event_loop.create_proxy());
-    if updated {
-        app.shell.notice(format!(
-            "Allcords est à jour : version {}. Tes comptes et tes réglages sont intacts.",
+    if updated && native_shell::christmas_season() {
+        app.shell.festive_notice(format!(
+            "Merry Christmas from the Allcords team!\n\n\
+             You are now on version {}, with a festive look until January 6: \
+             snow, a Christmas tree and a few surprises. Your accounts and settings are intact.\n\n\
+             Happy holidays, and see you in the new year!",
             updater::CURRENT
+        ));
+    } else if updated {
+        app.shell.notice(lang::pick(
+            format!(
+                "Allcords est à jour : version {}. Tes comptes et tes réglages sont intacts.",
+                updater::CURRENT
+            ),
+            format!(
+                "Allcords is up to date: version {}. Your accounts and settings are intact.",
+                updater::CURRENT
+            ),
         ));
     }
     event_loop.run(move |event, _, control_flow| {
@@ -1615,7 +1791,7 @@ fn run() -> Result<()> {
                 ..
             } => {
                 if app.deleting.is_none() && !app.exiting {
-                    app.begin_exit();
+                    app.hide_to_tray();
                 }
                 Ok(())
             }

@@ -72,6 +72,8 @@ const RAIL_GROUP: i32 = 22;
 const RAIL_GAP: i32 = 8;
 const WM_MOUSE_LEAVE: u32 = 0x02A3;
 const ANIMATION_TIMER: usize = 1;
+/// Christmas frames while only the rail and header show (about 30 a second).
+const FESTIVE_TIMER: usize = 2;
 /// Posted once per screen refresh while something animates.
 const WM_FRAME: u32 = WM_APP + 0x41;
 
@@ -397,6 +399,24 @@ impl Drop for GdiPlus {
 const PIXEL_FORMAT_ARGB: i32 = 0x0026200A;
 const PIXEL_FORMAT_PARGB: i32 = 0x000E200B;
 /// Colors without an alpha byte are opaque; `0xAARRGGBB` values keep their alpha.
+/// From 1 December to 6 January, Allcords dresses up for Christmas.
+pub fn christmas_season() -> bool {
+    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    festive_day(now.wMonth, now.wDay)
+}
+fn festive_day(month: u16, day: u16) -> bool {
+    month == 12 || (month == 1 && day <= 6)
+}
+/// A fixed pseudo-random value in [0, 1) for item `i` and channel `k`.
+fn noise(i: i32, k: u32) -> f32 {
+    let mut v = (i as u32).wrapping_mul(0x9e37_79b9) ^ k.wrapping_mul(0x85eb_ca6b);
+    v ^= v >> 16;
+    v = v.wrapping_mul(0x7feb_352d);
+    v ^= v >> 15;
+    v = v.wrapping_mul(0x846c_a68b);
+    v ^= v >> 16;
+    (v >> 8) as f32 / (1u32 << 24) as f32
+}
 fn argb(color: u32) -> u32 {
     if color >> 24 == 0 {
         0xff000000 | color
@@ -451,11 +471,48 @@ enum Icon {
 thread_local! {
     /// Off-screen bitmap the UI is drawn into, kept between paints (recreated on resize).
     static BACK_BUFFER: Cell<Option<(isize, isize, isize, i32, i32)>> = const { Cell::new(None) };
+    static SCENE_BUFFER: Cell<Option<(isize, isize, isize, i32, i32)>> = const { Cell::new(None) };
+    /// The scene buffer holds the current window (minus the festive layer).
+    static SCENE_READY: Cell<bool> = const { Cell::new(false) };
+    /// Something else than the festive layer changed since the last paint.
+    static SCENE_STALE: Cell<bool> = const { Cell::new(true) };
+    /// Festive pictures ready to copy as they are (key, bitmap, cached bitmap).
+    static SPRITES: std::cell::RefCell<Vec<(u64, usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// When the current screen refresh began: the festive layer moves by whole
+    /// refreshes, so its motion stays even when a paint runs a little late.
+    static FRAME_TIME: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
+    /// This paint only moves the festive layer.
+    static FESTIVE_TICK: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Returns the memory DC of a `width`×`height` back buffer, reusing the previous one.
+/// Seconds of festive animation at the current screen refresh.
+fn festive_time(clock: std::time::Instant) -> f32 {
+    let now = FRAME_TIME.get().unwrap_or_else(std::time::Instant::now);
+    now.saturating_duration_since(clock).as_secs_f32()
+}
+
 unsafe fn back_buffer(dc: HDC, width: i32, height: i32) -> Option<HDC> {
-    BACK_BUFFER.with(|cell| unsafe {
+    BACK_BUFFER.with(|cell| unsafe { buffer_in(cell, dc, width, height) })
+}
+/// The window without its festive animation: each Christmas frame starts from a copy
+/// of it, so only the snow, lights and logo are drawn again.
+unsafe fn scene_buffer(dc: HDC, width: i32, height: i32) -> Option<HDC> {
+    SCENE_BUFFER.with(|cell| unsafe {
+        let fresh = !matches!(cell.get(), Some((_, _, _, w, h)) if (w, h) == (width, height));
+        if fresh {
+            SCENE_READY.set(false);
+        }
+        buffer_in(cell, dc, width, height)
+    })
+}
+unsafe fn buffer_in(
+    cell: &Cell<Option<(isize, isize, isize, i32, i32)>>,
+    dc: HDC,
+    width: i32,
+    height: i32,
+) -> Option<HDC> {
+    {
         if let Some((buffer, _, _, w, h)) = cell.get()
             && (w, h) == (width, height)
         {
@@ -488,7 +545,7 @@ unsafe fn back_buffer(dc: HDC, width: i32, height: i32) -> Option<HDC> {
         let previous = SelectObject(buffer, bitmap.into());
         cell.set(Some((buffer.0 as isize, bitmap.0 as isize, previous.0 as isize, width, height)));
         Some(buffer)
-    })
+    }
 }
 
 /// Paint timings, written to %LOCALAPPDATA%\Allcords\perf.log when ALLCORDS_PERF is set.
@@ -548,6 +605,65 @@ mod perf {
                 let _ = file.write_all(line.as_bytes());
             }
         }
+    }
+
+    thread_local! {
+        static SECTIONS: RefCell<([f64; 5], u32)> = const { RefCell::new(([0.0; 5], 0)) };
+    }
+    /// Average time of the named parts of a full frame, logged every 60 frames.
+    pub fn parts(label: &'static str, times: &[Duration]) {
+        thread_local! {
+            static ON: bool = std::env::var_os("ALLCORDS_PERF").is_some();
+            static SUM: RefCell<std::collections::HashMap<&'static str, (Vec<f64>, u32)>> = RefCell::new(Default::default());
+        }
+        if !ON.with(|on| *on) {
+            return;
+        }
+        SUM.with(|s| {
+            let mut s = s.borrow_mut();
+            let entry = s.entry(label).or_insert_with(|| (vec![0.0; times.len()], 0));
+            for (sum, time) in entry.0.iter_mut().zip(times) {
+                *sum += time.as_secs_f64() * 1000.0;
+            }
+            entry.1 += 1;
+            if entry.1 >= 60 {
+                let n = entry.1 as f64;
+                let values: Vec<String> = entry.0.iter().map(|v| format!("{:.2}", v / n)).collect();
+                write(&format!("{label} : {}\n", values.join(" / ")));
+                *entry = (vec![0.0; times.len()], 0);
+            }
+        });
+    }
+    /// Time spent in one part of the festive layer (0 logo, 1 snow bank, 2 tree, 3 snow, 4 copy).
+    pub fn section(part: usize, time: Duration) {
+        thread_local! {
+            static ON: bool = std::env::var_os("ALLCORDS_PERF").is_some();
+        }
+        if !ON.with(|on| *on) {
+            return;
+        }
+        SECTIONS.with(|s| {
+            let mut s = s.borrow_mut();
+            s.0[part] += time.as_secs_f64() * 1000.0;
+            if part == 3 {
+                s.1 += 1;
+            }
+            if s.1 >= 120 {
+                let n = s.1 as f64;
+                let line = format!(
+                    "noel : logo {:.2} ms, neige au sol {:.2}, sapin {:.2}, flocons {:.2}, copie {:.2}\n",
+                    s.0[0] / n, s.0[1] / n, s.0[2] / n, s.0[3] / n, s.0[4] / n
+                );
+                *s = ([0.0; 5], 0);
+                if let Some(folder) = std::env::var_os("LOCALAPPDATA") {
+                    use std::io::Write;
+                    let path = std::path::PathBuf::from(folder).join("Allcords").join("perf.log");
+                    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                        let _ = file.write_all(line.as_bytes());
+                    }
+                }
+            }
+        });
     }
 
     pub fn record(time: Duration, dirty: &RECT) {
@@ -699,6 +815,119 @@ impl Canvas {
     }
     fn circle(&self, area: Area, color: u32) {
         self.fill_round(area, color, area.w.min(area.h) as f32 / 2.0);
+    }
+    /// A picture of `pw`×`ph` device pixels painted once by `paint`, then copied as is at
+    /// (x, y) device pixels: the cheapest way to draw something on every frame.
+    fn sprite(&self, key: u64, pw: i32, ph: i32, x: i32, y: i32, paint: impl FnOnce(*mut gp::GpGraphics)) {
+        if pw <= 0 || ph <= 0 {
+            return;
+        }
+        let key = key ^ ((pw as u64) << 40) ^ ((ph as u64) << 20);
+        let cached = SPRITES.with(|sprites| unsafe {
+            let mut sprites = sprites.borrow_mut();
+            if let Some(entry) = sprites.iter().find(|e| e.0 == key) {
+                return Some(entry.2);
+            }
+            let mut bitmap = std::ptr::null_mut();
+            if gp::GdipCreateBitmapFromScan0(pw, ph, 0, PIXEL_FORMAT_PARGB, None, &mut bitmap) != gp::Ok {
+                return None;
+            }
+            let mut graphics = std::ptr::null_mut();
+            gp::GdipGetImageGraphicsContext(bitmap.cast(), &mut graphics);
+            gp::GdipSetSmoothingMode(graphics, gp::SmoothingModeAntiAlias8x8);
+            gp::GdipSetPixelOffsetMode(graphics, gp::PixelOffsetModeHalf);
+            gp::GdipSetInterpolationMode(graphics, gp::InterpolationModeHighQualityBilinear);
+            paint(graphics);
+            gp::GdipDeleteGraphics(graphics);
+            let mut cached = std::ptr::null_mut();
+            if gp::GdipCreateCachedBitmap(bitmap, self.graphics, &mut cached) != gp::Ok {
+                gp::GdipDisposeImage(bitmap.cast());
+                return None;
+            }
+            // Old sizes go once the window was resized a few times.
+            if sprites.len() >= 160 {
+                let (_, old_bitmap, old_cached) = sprites.remove(0);
+                gp::GdipDeleteCachedBitmap(old_cached as *mut gp::GpCachedBitmap);
+                gp::GdipDisposeImage(old_bitmap as *mut gp::GpImage);
+            }
+            sprites.push((key, bitmap as usize, cached as usize));
+            Some(cached as usize)
+        });
+        if let Some(cached) = cached {
+            unsafe {
+                gp::GdipDrawCachedBitmap(self.graphics, cached as *mut gp::GpCachedBitmap, x, y);
+            }
+        }
+    }
+    /// Draws a still piece of the interface once into a cached bitmap, then only
+    /// copies it: scrolling past it costs a blit instead of every shape and text.
+    /// `key` must change whenever what `paint` draws changes; `margin` leaves room
+    /// for shadows outside `area`. `paint` draws with the usual coordinates.
+    fn cached(&self, key: u64, area: Area, margin: i32, paint: impl FnOnce(&Canvas)) {
+        let outer = Area::new(area.x - margin, area.y - margin, area.w + 2 * margin, area.h + 2 * margin);
+        let r = outer.physical(self.scale);
+        let (regular, semibold, scale) = (self.regular, self.semibold, self.scale);
+        let key = key ^ (self.scale.to_bits().rotate_left(17));
+        self.sprite(key, r.right - r.left, r.bottom - r.top, r.left, r.top, |g| unsafe {
+            gp::GdipSetSmoothingMode(g, gp::SmoothingModeAntiAlias);
+            gp::GdipSetPixelOffsetMode(g, gp::PixelOffsetModeHighQuality);
+            gp::GdipSetTextRenderingHint(g, gp::TextRenderingHintAntiAliasGridFit);
+            gp::GdipSetInterpolationMode(g, gp::InterpolationModeHighQualityBicubic);
+            gp::GdipTranslateWorldTransform(g, -(r.left as f32), -(r.top as f32), gp::MatrixOrderPrepend);
+            // Borrowed graphics: the sprite cache deletes it, not this canvas.
+            let canvas = std::mem::ManuallyDrop::new(Canvas { graphics: g, regular, semibold, scale });
+            paint(&canvas);
+        });
+    }
+    /// A disc at a fractional position (logical units), for smooth small motion.
+    fn dot(&self, x: f32, y: f32, radius: f32, color: u32) {
+        if radius <= 0.0 {
+            return;
+        }
+        let (x, y, r) = (self.px(x), self.px(y), self.px(radius));
+        unsafe {
+            let mut brush = std::ptr::null_mut();
+            if gp::GdipCreateSolidFill(argb(color), &mut brush) == gp::Ok {
+                gp::GdipFillEllipse(self.graphics, brush.cast(), x - r, y - r, 2.0 * r, 2.0 * r);
+                gp::GdipDeleteBrush(brush.cast());
+            }
+        }
+    }
+    /// Many discs (x, y, radius, color) with a single brush.
+    fn dots(&self, dots: &[(f32, f32, f32, u32)]) {
+        unsafe {
+            let mut brush = std::ptr::null_mut();
+            if gp::GdipCreateSolidFill(0, &mut brush) != gp::Ok {
+                return;
+            }
+            for &(x, y, r, color) in dots {
+                let (x, y, r) = (self.px(x), self.px(y), self.px(r));
+                gp::GdipSetSolidFillColor(brush, argb(color));
+                gp::GdipFillEllipse(self.graphics, brush.cast(), x - r, y - r, 2.0 * r, 2.0 * r);
+            }
+            gp::GdipDeleteBrush(brush.cast());
+        }
+    }
+    /// A filled polygon; points in logical units.
+    fn polygon(&self, points: &[(f32, f32)], color: u32) {
+        if points.len() < 3 {
+            return;
+        }
+        let points: Vec<gp::PointF> =
+            points.iter().map(|&(x, y)| gp::PointF { X: self.px(x), Y: self.px(y) }).collect();
+        unsafe {
+            let mut brush = std::ptr::null_mut();
+            if gp::GdipCreateSolidFill(argb(color), &mut brush) == gp::Ok {
+                gp::GdipFillPolygon(
+                    self.graphics,
+                    brush.cast(),
+                    points.as_ptr(),
+                    points.len() as i32,
+                    gp::FillModeAlternate,
+                );
+                gp::GdipDeleteBrush(brush.cast());
+            }
+        }
     }
     /// Vertical gradient (top → bottom), for raised surfaces like cards.
     fn vgradient(&self, area: Area, top: u32, bottom: u32, radius: f32) {
@@ -868,6 +1097,7 @@ impl Canvas {
         if area.w <= 0 || area.h <= 0 || value.is_empty() {
             return;
         }
+        let value = crate::lang::tr(value);
         let size = if wrap {
             size
         } else {
@@ -925,6 +1155,7 @@ impl Canvas {
         if value.is_empty() {
             return 0;
         }
+        let value = crate::lang::tr(value);
         let Some(font) = self.font(size as f32, weight) else {
             return value.chars().count() as i32 * size / 2;
         };
@@ -1194,6 +1425,14 @@ thread_local! {
     static FORMATS: RefCell<HashMap<(bool, bool), usize>> = RefCell::new(HashMap::new());
 }
 
+/// A cache key for `Canvas::cached`.
+fn hash_of(value: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn font_families() -> (*mut gp::GpFontFamily, *mut gp::GpFontFamily) {
     FAMILIES.with(|cell| {
         if let Some((regular, semibold)) = cell.get() {
@@ -1239,7 +1478,7 @@ enum Action {
     NativeCapture,
     CaptureSource(usize),
     CaptureStart,
-    CaptureStandard,
+    CaptureAudio,
     CaptureStop,
     CaptureSettings,
     CaptureResolution(u32),
@@ -1249,6 +1488,12 @@ enum Action {
     PermissionAllow,
     PermissionDeny,
     PermissionRemember,
+    /// Interface language: true for English.
+    Language(bool),
+    /// Opens the proxy address shared by every account.
+    Proxy,
+    /// Opens the page of a credited project (index into `CREDITS`).
+    Credit(u8),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Popup {
@@ -1260,6 +1505,8 @@ enum Popup {
     Notice,
     Share,
     Permission,
+    /// The proxy address shared by every account.
+    Proxy,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Hit {
@@ -1306,6 +1553,15 @@ fn button_palette(primary: bool, hovered: bool, light_surface: bool) -> (u32, u3
 mod hover_tests {
     use super::*;
 
+    #[test]
+    fn christmas_season_runs_from_december_to_epiphany() {
+        assert!(festive_day(12, 1) && festive_day(12, 25) && festive_day(1, 6));
+        assert!(!festive_day(1, 7) && !festive_day(11, 30) && !festive_day(6, 15));
+        for i in 0..200 {
+            let n = noise(i, 3);
+            assert!((0.0..1.0).contains(&n));
+        }
+    }
     #[test]
     fn buttons_with_same_action_have_independent_hover() {
         let top = Area::new(900, 5, 180, 34);
@@ -1358,6 +1614,8 @@ struct Ui {
     share_previews: HashMap<usize, Picture>,
     share_settings: bool,
     share_quality: crate::capture::Quality,
+    /// Share the PC's sound with the picture (Allcords and the call excluded).
+    share_audio: bool,
     share_selected: Option<usize>,
     share_scroll: i32,
     permission_kind: Option<crate::permissions::Kind>,
@@ -1372,10 +1630,15 @@ struct Ui {
     home_query: String,
     picker_query: String,
     edit_name: String,
+    /// The proxy address being typed, and whether the last save was refused.
+    edit_proxy: String,
+    proxy_error: bool,
     search_focus: bool,
     select_all: bool,
     typing_surrogate: Option<u16>,
     notice: String,
+    /// The notice is the Christmas greeting shown after an update.
+    notice_festive: bool,
     rail_scroll: i32,
     home_scroll: i32,
     picker_scroll: i32,
@@ -1383,6 +1646,8 @@ struct Ui {
     hits: Vec<Hit>,
     hover: Option<Hit>,
     last_cutout: Option<Cutout>,
+    /// Popup shown by the last full repaint; while it stays open, only its area is redrawn.
+    painted_popup: Popup,
     /// Profiles whose Discord view is loaded in memory.
     loaded: HashSet<String>,
     /// Unread state of loaded profiles: mention count, or 0 for unread messages.
@@ -1395,6 +1660,17 @@ struct Ui {
     tooltip_area: Option<Area>,
     /// Region of the loading spinner, repainted alone while nothing else animates.
     spinner_area: Option<Area>,
+    /// Christmas season (1 December to 6 January): festive logo and animated banner.
+    festive: bool,
+    /// Clock of the festive animations (snow, lights, star).
+    festive_clock: std::time::Instant,
+    /// The decorated tree of the home page (Christmas season only).
+    tree: Option<Picture>,
+    /// Festive animation this frame: Some(true) every screen refresh (home page),
+    /// Some(false) about 30 times a second (only the rail and header show).
+    festive_live: Option<bool>,
+    /// Where the home banner's logo floats: x, y, side and the area it is clipped to.
+    festive_logo_spot: Option<(f32, f32, i32, Area)>,
 }
 
 fn label(profile: &Profile) -> String {
@@ -1519,7 +1795,9 @@ impl Ui {
             }
             Popup::Picker => (self.height - 34).min(540),
             Popup::Rename => 236,
+            Popup::Proxy => 300,
             Popup::Remove => 270,
+            Popup::Notice if self.notice_festive => 300,
             Popup::Notice => 220,
             Popup::Share if self.share_replacing => (self.height - 28)
                 .min(84 + 8 + self.share_sources.len().max(1) as i32 * 64 + 76)
@@ -1555,8 +1833,8 @@ impl Ui {
             self.share_sources.clear();
         }
         self.popup = popup;
-        self.search_focus = matches!(popup, Popup::Picker | Popup::Rename);
-        self.select_all = popup == Popup::Rename;
+        self.search_focus = matches!(popup, Popup::Picker | Popup::Rename | Popup::Proxy);
+        self.select_all = matches!(popup, Popup::Rename | Popup::Proxy);
         if popup == Popup::Picker {
             self.picker_query.clear();
             self.picker_scroll = 0;
@@ -1569,6 +1847,10 @@ impl Ui {
         }
         if popup == Popup::Rename {
             self.edit_name = self.current().map(|p| p.name.clone()).unwrap_or_default();
+        }
+        if popup == Popup::Proxy {
+            self.edit_proxy = crate::network::address();
+            self.proxy_error = false;
         }
         if popup != Popup::None {
             self.tooltip_area = None;
@@ -1593,6 +1875,9 @@ impl Ui {
             return;
         }
         match action {
+            Action::Language(english) => crate::lang::set(english),
+            Action::Proxy => self.set_popup(Popup::Proxy),
+            Action::Credit(index) => self.send(Command::OpenCredit { index }),
             Action::Picker => self.set_popup(Popup::Picker),
             Action::Manage => {
                 if self.popup == Popup::Manage {
@@ -1652,13 +1937,11 @@ impl Ui {
                     self.send(Command::StartNativeCapture {
                         source,
                         quality: self.share_quality,
+                        audio: self.share_audio,
                     });
                 }
             }
-            Action::CaptureStandard => {
-                self.set_popup(Popup::None);
-                self.send(Command::StandardCapture);
-            }
+            Action::CaptureAudio => self.share_audio = !self.share_audio,
             Action::CaptureStop => {
                 if self.popup == Popup::Share {
                     self.send(Command::CancelNativeCapture);
@@ -1725,6 +2008,29 @@ impl Ui {
                         if let Some(id) = id {
                             self.set_popup(Popup::None);
                             self.send(Command::Remove { id });
+                        }
+                    }
+                    Popup::Proxy => {
+                        let address = self.edit_proxy.trim().to_owned();
+                        if crate::network::set(&address) {
+                            // The engine reads its arguments once, when it starts.
+                            self.notice = crate::lang::pick(
+                                if address.is_empty() {
+                                    "Proxy retiré. Redémarrez Allcords pour que les comptes se reconnectent en direct."
+                                } else {
+                                    "Proxy enregistré. Redémarrez Allcords pour que les comptes passent par cette adresse."
+                                },
+                                if address.is_empty() {
+                                    "Proxy removed. Restart Allcords for the accounts to connect directly again."
+                                } else {
+                                    "Proxy saved. Restart Allcords for the accounts to go through that address."
+                                },
+                            )
+                            .to_owned();
+                            self.notice_festive = false;
+                            self.set_popup(Popup::Notice);
+                        } else {
+                            self.proxy_error = true;
                         }
                     }
                     _ => self.set_popup(Popup::None),
@@ -1870,10 +2176,16 @@ impl Ui {
     ) -> i32 {
         use crate::updater::Status;
         let (text, clickable) = match status {
-            Status::Available => (format!("Mettre à jour · {version}"), true),
-            Status::Downloading(percent) => (format!("Téléchargement {percent} %"), false),
-            Status::Ready => ("Redémarrage…".to_owned(), false),
-            Status::Failed => ("Réessayer la mise à jour".to_owned(), true),
+            Status::Available => (
+                format!("Update · {version}"),
+                true,
+            ),
+            Status::Downloading(percent) => (
+                format!("Downloading {percent}%"),
+                false,
+            ),
+            Status::Ready => ("Restarting…".to_owned(), false),
+            Status::Failed => ("Retry update".to_owned(), true),
         };
         let w = c.measure(&text, 13, Weight::Semibold) + 46;
         let area = Area::new(right - w, (HEADER_HEIGHT - 30) / 2, w, 30);
@@ -2090,8 +2402,27 @@ impl Ui {
             }
             self.pill(c, area, pill);
             let radius = size as f32 / 2.0 + (size as f32 * 0.3 - size as f32 / 2.0) * t;
-            self.avatar_shape(c, area, &profile, radius, t);
-            self.status(c, area, &profile, RAIL_BG);
+            let draw = |c: &Canvas| {
+                self.avatar_shape(c, area, &profile, radius, t);
+                self.status(c, area, &profile, RAIL_BG);
+            };
+            if t <= 0.001 {
+                // A still avatar is drawn once, then copied while the page scrolls.
+                let picture = profile.avatar.as_ref().is_some_and(|url| self.pictures.contains_key(url));
+                let key = hash_of(&(
+                    "rail",
+                    &profile.id,
+                    &profile.avatar,
+                    picture,
+                    Self::initial(&profile),
+                    self.loaded.contains(&profile.id),
+                    self.unread.get(&profile.id),
+                    size,
+                ));
+                c.cached(key, area, 4, draw);
+            } else {
+                draw(c);
+            }
             self.hits.push(Hit {
                 area: visible,
                 action,
@@ -2363,7 +2694,7 @@ impl Ui {
     fn group_label(&self, c: &Canvas, area: Area, group: usize, count: usize) {
         c.text(
             area,
-            &format!("{}  —  {count}", FULL_GROUPS[group].to_uppercase()),
+            &format!("{}  —  {count}", crate::lang::tr(FULL_GROUPS[group]).to_uppercase()),
             12,
             FAINT,
             true,
@@ -2474,6 +2805,195 @@ impl Ui {
         c.restore(saved);
         self.scrollbar(c, area, rows, shown, area.right() + 4);
     }
+    /// Festive logo of the home banner: it floats gently (sub-pixel, every frame)
+    /// in a soft halo. Returns the width it takes on the right of `hero`.
+    fn festive_logo(&mut self, hero: Area, art: i32, view: Area) -> i32 {
+        if art <= 0 {
+            return 0;
+        }
+        self.festive_logo_spot = Some(((hero.right() - art - 28) as f32, hero.y as f32 + 22.0, art, view));
+        art
+    }
+    /// The floating logo of the home banner, in a soft halo.
+    fn draw_festive_logo(&self, c: &Canvas, t: f32) {
+        let (Some((x, y, art, view)), Some(logo)) = (self.festive_logo_spot, &self.logo) else {
+            return;
+        };
+        let saved = c.clip(view);
+        // The logo and its halo are painted once for each quarter of a pixel, then only
+        // copied: the floating stays smooth and costs almost nothing.
+        let pad = 24.0;
+        let side = c.px(art as f32 + 2.0 * pad).ceil() as i32 + 1;
+        let top = c.px(y - pad + (t * 1.2).sin() * 3.5);
+        let (whole, phase) = {
+            let q = (top * 4.0).round() as i32;
+            (q.div_euclid(4), q.rem_euclid(4))
+        };
+        let (pw, ph) = (c.px(art as f32).round() as i32, c.px(art as f32).round() as i32);
+        let diameter = (22.0 * 4.0 * c.scale as f32).round() as i32;
+        let Some(baked) = logo.baked(pw, ph, diameter) else {
+            c.restore(saved);
+            return;
+        };
+        let (left, inset) = (c.px(x - pad).round() as i32, c.px(pad));
+        c.sprite(0x10_60 + phase as u64, side, side + 1, left, whole, |g| unsafe {
+            let offset = phase as f32 / 4.0;
+            let centre = (inset + pw as f32 / 2.0, inset + offset + ph as f32 / 2.0);
+            let mut brush = std::ptr::null_mut();
+            gp::GdipCreateSolidFill(0, &mut brush);
+            for (grow, alpha) in [(20.0f32, 0x06u32), (12.0, 0x0c), (6.0, 0x12)] {
+                let r = pw as f32 / 2.0 + grow * inset / pad;
+                gp::GdipSetSolidFillColor(brush, (alpha << 24) | 0xffffff);
+                gp::GdipFillEllipse(g, brush.cast(), centre.0 - r, centre.1 - r, 2.0 * r, 2.0 * r);
+            }
+            gp::GdipDeleteBrush(brush.cast());
+            gp::GdipDrawImageRect(g, baked, inset, inset + offset, pw as f32, ph as f32);
+        });
+        c.restore(saved);
+    }
+    /// Falling snow over `area`: small sharp flakes and a few large soft ones in front.
+    fn snow(&self, c: &Canvas, area: Area, t: f32) {
+        let flakes = ((area.w as i64 * area.h as i64) / 16000).clamp(14, 120) as i32;
+        let span = area.h as f32 + 20.0;
+        let mut dots = Vec::with_capacity(flakes as usize + 16);
+        for i in 0..flakes {
+            let near = noise(i, 7) < 0.1;
+            let speed = if near { 38.0 + noise(i, 2) * 22.0 } else { 14.0 + noise(i, 2) * 26.0 };
+            let size = if near { 2.6 + noise(i, 3) * 1.6 } else { 0.8 + noise(i, 3) * 1.5 };
+            let y = area.y as f32 - 10.0 + (noise(i, 4) * span + t * speed) % span;
+            let sway = (t * (0.4 + noise(i, 5) * 0.8) + i as f32).sin() * (4.0 + noise(i, 8) * 10.0);
+            let x = noise(i, 1) * area.w as f32 + sway + t * 3.0;
+            let x = area.x as f32 + x.rem_euclid(area.w as f32);
+            let alpha = if near { 0x38 } else { 0x55 + (noise(i, 6) * 0xa0 as f32) as u32 };
+            if near {
+                dots.push((x, y, size * 1.8, ((alpha / 3) << 24) | 0xffffff));
+            }
+            dots.push((x, y, size, (alpha << 24) | 0xffffff));
+        }
+        c.dots(&dots);
+    }
+    /// The decorated tree of the home page, with lights that twinkle and a shining star.
+    fn christmas_tree(&self, c: &Canvas, x: f32, y: f32, w: i32, h: i32, t: f32) {
+        let Some(tree) = &self.tree else {
+            return;
+        };
+        let (fw, fh) = (w as f32, h as f32);
+        let (pw, ph) = (c.px(fw).round() as i32, c.px(fh).round() as i32);
+        if let Some(baked) = tree.baked(pw, ph, 0) {
+            c.sprite(0x7_1ee, pw, ph, c.px(x).round() as i32, c.px(y).round() as i32, |g| unsafe {
+                gp::GdipDrawImageRectI(g, baked, 0, 0, pw, ph);
+            });
+        }
+        // The garland: bulbs light up in turn, colours chasing along the string.
+        const BULBS: [u32; 4] = [0xff4a4a, 0xffd24a, 0x5ab8ff, 0x7dff8a];
+        let mut bulbs = Vec::with_capacity(crate::christmas_lights::BULBS.len() * 3);
+        let size = fw / 300.0;
+        for (n, (bx, by)) in crate::christmas_lights::BULBS.iter().enumerate() {
+            let (px, py) = (x + bx * fw, y + by * fh);
+            let color = BULBS[(n + (t * 1.2) as usize) % 4];
+            let glow = 0.55 + 0.45 * (t * 3.0 + n as f32 * 0.9).sin();
+            bulbs.push((px, py, 7.0 * size * (0.8 + 0.4 * glow), (((0x50 as f32) * glow) as u32) << 24 | color));
+            bulbs.push((px, py, 2.6 * size, mix(0x303030, color, 0.5 + 0.5 * glow) | 0xff000000));
+            bulbs.push((px - 0.6 * size, py - 0.8 * size, 1.0 * size, (((0xc0 as f32) * glow) as u32) << 24 | 0xffffff));
+        }
+        c.dots(&bulbs);
+        let mut glints = Vec::with_capacity(crate::christmas_lights::LIGHTS.len() * 2);
+        for (n, (lx, ly)) in crate::christmas_lights::LIGHTS.iter().enumerate() {
+            let (px, py) = (x + lx * fw, y + ly * fh);
+            // Each bauble catches the light at its own pace.
+            let glow = (0.5 + 0.5 * (t * (1.4 + noise(n as i32, 9) * 1.8) + n as f32 * 2.1).sin()).powf(3.0);
+            if glow > 0.02 {
+                glints.push((px, py, 2.0 + 3.0 * glow, (((0x60 as f32) * glow) as u32) << 24 | 0xffffff));
+                glints.push((px, py, 1.2, (((0xf0 as f32) * glow) as u32) << 24 | 0xffffff));
+            }
+            if glow > 0.55 {
+                let ray = 3.0 + 6.0 * glow;
+                let a = (((0xe0 as f32) * glow) as u32) << 24 | 0xffffff;
+                c.polygon(&[(px - ray, py), (px, py - 0.6), (px + ray, py), (px, py + 0.6)], a);
+                c.polygon(&[(px, py - ray), (px + 0.6, py), (px, py + ray), (px - 0.6, py)], a);
+            }
+        }
+        c.dots(&glints);
+        let (sx, sy) = (x + crate::christmas_lights::STAR.0 * fw, y + crate::christmas_lights::STAR.1 * fh);
+        let pulse = 0.5 + 0.5 * (t * 1.7).sin();
+        let scale = fw / 300.0;
+        for (radius, alpha) in [(40.0, 0x10), (26.0, 0x1c), (16.0, 0x2a)] {
+            let a = (alpha as f32 * (0.55 + 0.6 * pulse)) as u32;
+            c.dot(sx, sy, radius * scale * (0.9 + 0.15 * pulse), (a << 24) | 0xffd35a);
+        }
+        // Light rays turning slowly behind the star's glow.
+        let turn = t * 0.6;
+        for k in 0..4 {
+            let angle = turn + k as f32 * std::f32::consts::FRAC_PI_4;
+            let ray = (22.0 + 10.0 * pulse) * scale * if k % 2 == 0 { 1.0 } else { 0.65 };
+            let (dx, dy) = (angle.cos() * ray, angle.sin() * ray);
+            let (nx, ny) = (-angle.sin() * 1.1, angle.cos() * 1.1);
+            let a = ((0x80 as f32) * (0.4 + 0.6 * pulse)) as u32;
+            c.polygon(&[(sx - dx, sy - dy), (sx + nx, sy + ny), (sx + dx, sy + dy), (sx - nx, sy - ny)], (a << 24) | 0xfff4c8);
+        }
+    }
+    /// A bank of snow in the bottom-right corner: it rises from `start` to the ground
+    /// line at `top_at`, then runs flat to the window's right edge.
+    fn snow_bank(c: &Canvas, start: f32, top_at: f32, right: f32, bottom: f32, ground: f32) {
+        let mut pts = vec![(start, bottom + 2.0)];
+        for i in 0..=24 {
+            let f = i as f32 / 24.0;
+            let ease = 0.5 - 0.5 * (f * std::f32::consts::PI).cos();
+            pts.push((start + (top_at - start) * f, bottom - (bottom - ground) * ease));
+        }
+        let steps = ((right - top_at) / 14.0).max(1.0) as i32;
+        for i in 1..=steps {
+            let x = top_at + (right - top_at) * i as f32 / steps as f32;
+            pts.push((x, ground - (x * 0.05).sin() * 2.0));
+        }
+        pts.push((right + 2.0, ground));
+        pts.push((right + 2.0, bottom + 2.0));
+        let shade: Vec<_> = pts.iter().map(|&(x, y)| (x, y - 3.0)).collect();
+        c.polygon(&shade, 0xffc4d6ea);
+        c.polygon(&pts, 0xfff3f7fd);
+    }
+    /// Christmas over the window, drawn on top of the cached scene every frame: on the
+    /// home page the floating logo, the tree and snow everywhere; over Discord, snow on
+    /// the rail and the header (Discord's own page has its own snow).
+    fn festive_overlay(&self, c: &Canvas) {
+        let t = festive_time(self.festive_clock);
+        // An open window stays clear: the snow and the tree go around it.
+        if let Some(area) = self.popup_area() {
+            let r = area.physical(self.scale);
+            unsafe {
+                gp::GdipSetClipRectI(c.graphics, r.left, r.top, r.right - r.left, r.bottom - r.top, gp::CombineModeExclude);
+            }
+        }
+        let mut mark = std::time::Instant::now();
+        let mut lap = |n: usize| {
+            perf::section(n, mark.elapsed());
+            mark = std::time::Instant::now();
+        };
+        if self.page == Page::Home {
+            self.draw_festive_logo(c, t);
+            lap(0);
+            let view = Area::new(self.rail, HEADER_HEIGHT, self.width - self.rail, self.height - HEADER_HEIGHT);
+            let th = ((view.h as f32 * 0.36).min(260.0)) as i32;
+            let tw = th * 300 / 420;
+            if th >= 110 && view.w >= 700 {
+                let saved = c.clip(view);
+                let x = (view.right() - tw - 28) as f32;
+                let ground = view.bottom() as f32 - 18.0;
+                Self::snow_bank(c, x - 70.0, x + tw as f32 * 0.2, view.right() as f32, view.bottom() as f32, ground);
+                lap(1);
+                self.christmas_tree(c, x, ground + 5.0 - th as f32 * 0.955, tw, th, t);
+                lap(2);
+                c.restore(saved);
+            }
+            self.snow(c, Area::new(0, 0, self.width, self.height), t);
+            lap(3);
+        } else if self.page != Page::Ready {
+            self.snow(c, Area::new(0, 0, self.width, self.height), t);
+        } else {
+            self.snow(c, Area::new(0, 0, self.rail, self.height), t);
+            self.snow(c, Area::new(self.rail, 0, self.width - self.rail, HEADER_HEIGHT), t);
+        }
+    }
     fn home(&mut self, c: &Canvas) {
         let view = Area::new(
             self.rail,
@@ -2489,6 +3009,7 @@ impl Ui {
         let shown = self.smooth("scroll:home", self.home_scroll);
         let top = view.y + pad - shown;
         let mut y = top;
+        let h0 = std::time::Instant::now();
 
         // Welcome banner.
         let narrow = inner_w < 560;
@@ -2497,8 +3018,11 @@ impl Ui {
         c.vgradient(hero, 0x2a2a2a, 0x131313, 18.0);
         c.outline(hero, 0x343434, 18.0);
         c.sheen(hero, 18.0);
-        let art = if inner_w >= 620 { hero.h - 44 } else { 0 };
-        if art > 0
+        let mut art = if inner_w >= 620 { hero.h - 44 } else { 0 };
+        #[allow(unused_assignments)]
+        if self.festive {
+            art = self.festive_logo(hero, art, view);
+        } else if art > 0
             && let Some(logo) = &self.logo
         {
             let logo_area = Area::new(hero.right() - art - 28, hero.y + 22, art, art);
@@ -2507,9 +3031,44 @@ impl Ui {
         }
         let tx = hero.x + if narrow { 20 } else { 30 };
         let tw = hero.right() - tx - art - if art > 0 { 48 } else { 20 };
+        // Language switch: FR | EN.
+        let switch = Area::new(tx + tw - 84, hero.y + 16, 84, 28);
+        c.round(switch, 0x161616, 0x3a3a3a, 14);
+        let english = crate::lang::english();
+        for (index, (code, choice)) in [("FR", false), ("EN", true)].into_iter().enumerate() {
+            let half = Area::new(switch.x + 3 + index as i32 * 39, switch.y + 3, 39, 22);
+            let action = Action::Language(choice);
+            let hovered = self.hovered(&action, half);
+            if choice == english {
+                c.fill_round(half, TEXT, 11.0);
+            } else if hovered {
+                c.fill_round(half, 0x2c2c2c, 11.0);
+            }
+            c.text(half, code, 11, if choice == english { INK } else { SOFT }, true, true);
+            self.hits.push(Hit { area: half, action });
+        }
+        // Proxy: one address for every account. A dot marks it as set.
+        let on = !crate::network::address().is_empty();
+        let pill = Area::new(switch.x - 94, switch.y, 86, 28);
+        let pill_hover = self.hovered(&Action::Proxy, pill);
+        c.round(pill, if pill_hover { 0x242424 } else { 0x161616 }, if on { 0x4a4a4a } else { 0x3a3a3a }, 14);
         c.text(
-            Area::new(tx, hero.y + 22, tw, 18),
-            if narrow {
+            Area::new(pill.x + if on { 10 } else { 0 }, pill.y, pill.w - if on { 10 } else { 0 }, pill.h),
+            "PROXY",
+            11,
+            if on || pill_hover { TEXT } else { SOFT },
+            true,
+            true,
+        );
+        if on {
+            c.fill_round(Area::new(pill.x + 12, pill.y + 12, 5, 5), TEXT, 2.5);
+        }
+        self.hits.push(Hit { area: pill, action: Action::Proxy });
+        c.text(
+            Area::new(tx, hero.y + 22, (tw - 200).max(80), 18),
+            if self.festive {
+                crate::lang::pick("ALLCORDS  ·  JOYEUX NOËL", "ALLCORDS  ·  MERRY CHRISTMAS")
+            } else if narrow {
                 "ALLCORDS"
             } else {
                 "ALLCORDS  ·  GESTIONNAIRE MULTI-COMPTES"
@@ -2533,6 +3092,31 @@ impl Ui {
             false,
             false,
         );
+        // Credits for the extension engine (GPL-3.0): each name opens its project page.
+        if !narrow {
+            let line = Area::new(tx, hero.y + 114, tw, 18);
+            let prefix = crate::lang::tr("Extensions basées sur");
+            let mut x = line.x;
+            let width = c.measure(&prefix, 12, Weight::Regular);
+            c.text(Area::new(x, line.y, width, line.h), &prefix, 12, MUTED, false, false);
+            x += width + 5;
+            for (index, (name, _)) in crate::CREDITS.iter().enumerate() {
+                let w = c.measure(name, 12, Weight::Semibold);
+                let area = Area::new(x, line.y, w, line.h);
+                let action = Action::Credit(index as u8);
+                let hovered = self.hovered(&action, area);
+                c.text(area, name, 12, if hovered { TEXT } else { SOFT }, true, false);
+                if hovered {
+                    c.fill(Area::new(x, line.y + line.h - 2, w, 1), TEXT);
+                }
+                self.hits.push(Hit { area, action });
+                x += w;
+                let separator = if index + 1 < crate::CREDITS.len() { " · " } else { "  (GPL-3.0)" };
+                let sw = c.measure(separator, 12, Weight::Regular);
+                c.text(Area::new(x, line.y, sw, line.h), separator, 12, MUTED, false, false);
+                x += sw;
+            }
+        }
         let empty = self.profiles.is_empty();
         let by = hero.bottom() - 58;
         let first_w = if narrow { (tw - 8) / 2 } else { 196 };
@@ -2561,6 +3145,7 @@ impl Ui {
             );
         }
         y = hero.bottom() + 16;
+        let h1 = std::time::Instant::now();
 
         // Overview cards.
         let count = self.profiles.len();
@@ -2588,10 +3173,16 @@ impl Ui {
             (
                 Icon::Monitor,
                 "Sessions en mémoire",
-                format!("{loaded} ouverte{}", if loaded > 1 { "s" } else { "" }),
+                crate::lang::pick(
+                    format!("{loaded} ouverte{}", if loaded > 1 { "s" } else { "" }),
+                    format!("{loaded} open"),
+                ),
             ),
             (Icon::Switch, "Changement rapide", String::new()),
         ];
+        let row = Area::new(left, y, inner_w, card_h);
+        let key = hash_of(&("overview", inner_w, count, loaded, crate::lang::english()));
+        c.cached(key, row, 14, |c| {
         for (index, (icon, caption, value)) in cards.iter().take(columns as usize).enumerate() {
             let card = Area::new(left + index as i32 * (card_w + gap), y, card_w, card_h);
             c.shadow(card, 14.0, 0.8);
@@ -2638,7 +3229,13 @@ impl Ui {
                 }
             }
         }
+        });
         y += card_h + 30;
+
+        let h2 = std::time::Instant::now();
+        // Guide: how to switch on stereo audio and the Allcords extensions.
+        y = self.home_guide(c, left, y, inner_w);
+        let h3 = std::time::Instant::now();
 
         // Directory: search + grouped profile cards.
         let query = self.home_query.clone();
@@ -2712,6 +3309,8 @@ impl Ui {
                 &format!("card:{}", profile.id),
                 if hovered { 1.0 } else { 0.0 },
             );
+            let detail = self.card_detail(profile);
+            let draw = |c: &Canvas| {
             let top = mix(0x1e1e1e, 0x2b2b2b, t);
             let background = mix(0x161616, 0x202020, t);
             c.shadow(card, 14.0, 0.45 + 0.55 * t);
@@ -2732,25 +3331,6 @@ impl Ui {
                 Align::Left,
                 false,
             );
-            let alias = profile
-                .username
-                .as_ref()
-                .is_some_and(|u| !u.eq_ignore_ascii_case(&profile.name));
-            let detail = if let Some(&count) = self.unread.get(&profile.id) {
-                match count {
-                    0 => "Nouveaux messages".to_owned(),
-                    1 => "1 mention".to_owned(),
-                    n => format!("{n} mentions"),
-                }
-            } else if alias {
-                profile.name.clone()
-            } else if self.loaded.contains(&profile.id) {
-                "Session ouverte".to_owned()
-            } else if profile.needs_account_name {
-                "Connexion à terminer".to_owned()
-            } else {
-                "En veille".to_owned()
-            };
             c.text(
                 Area::new(tx, card.y + 35, tw, 20),
                 &detail,
@@ -2759,6 +3339,25 @@ impl Ui {
                 false,
                 false,
             );
+            };
+            if t <= 0.001 {
+                let picture = profile.avatar.as_ref().is_some_and(|url| self.pictures.contains_key(url));
+                let key = hash_of(&(
+                    "card",
+                    &profile.id,
+                    label(profile),
+                    &detail,
+                    &profile.avatar,
+                    picture,
+                    self.loaded.contains(&profile.id),
+                    self.unread.get(&profile.id),
+                    card.w,
+                    crate::lang::english(),
+                ));
+                c.cached(key, card, 12, draw);
+            } else {
+                draw(c);
+            }
             self.hits.push(Hit {
                 area: visible,
                 action,
@@ -2796,6 +3395,7 @@ impl Ui {
             y += 120;
         }
         y += pad;
+        perf::parts("accueil : banniere / cartes / guide / profils", &[h1 - h0, h2 - h1, h3 - h2, h3.elapsed()]);
         c.restore(saved);
         for hit in &mut self.hits[first_hit..] {
             hit.area = hit.area.intersection(view);
@@ -2934,6 +3534,50 @@ impl Ui {
                 self.modal_footer(c, area);
                 self.dialog_buttons(c, area, "Enregistrer");
             }
+            Popup::Proxy => {
+                self.modal(
+                    c,
+                    area,
+                    "Proxy des comptes",
+                    Some("La même adresse pour les 30 comptes : ils partagent un seul moteur."),
+                    true,
+                );
+                c.text(
+                    Area::new(area.x + 22, area.y + 86, area.w - 44, 18),
+                    "ADRESSE",
+                    12,
+                    MUTED,
+                    true,
+                    false,
+                );
+                let value = self.edit_proxy.clone();
+                self.search(
+                    c,
+                    Area::new(area.x + 20, area.y + 108, area.w - 40, 42),
+                    &value,
+                    "socks5://127.0.0.1:1080",
+                    false,
+                );
+                let note = if self.proxy_error {
+                    crate::lang::pick(
+                        "Adresse refusée. Attendu : scheme://hôte:port, sans identifiants (http, https, socks4, socks5).",
+                        "Address refused. Expected scheme://host:port, with no credentials (http, https, socks4, socks5).",
+                    )
+                } else {
+                    crate::lang::pick(
+                        "Laissez vide pour vous connecter en direct. Un proxy avec mot de passe n'est pas géré, et le changement prend effet au prochain démarrage.",
+                        "Leave empty to connect directly. A proxy asking for a password is not supported, and the change takes effect on the next start.",
+                    )
+                };
+                c.paragraph(
+                    Area::new(area.x + 22, area.y + 158, area.w - 44, 56),
+                    note,
+                    12,
+                    if self.proxy_error { 0xe0707a } else { MUTED },
+                );
+                self.modal_footer(c, area);
+                self.dialog_buttons(c, area, "Enregistrer");
+            }
             Popup::Remove => {
                 self.modal(c, area, "Supprimer le profil", None, true);
                 if let Some(profile) = self.current().cloned() {
@@ -2969,7 +3613,8 @@ impl Ui {
                 self.dialog_buttons(c, area, "Supprimer");
             }
             Popup::Notice => {
-                self.modal(c, area, "Allcords", None, true);
+                let title = if self.notice_festive { "Merry Christmas!" } else { "Allcords" };
+                self.modal(c, area, title, None, true);
                 let footer = self.modal_footer(c, area);
                 let notice = self.notice.clone();
                 c.paragraph(
@@ -2981,12 +3626,133 @@ impl Ui {
                 self.button(
                     c,
                     Area::new(area.right() - 116, footer.y + (footer.h - 36) / 2, 96, 36),
-                    "Fermer",
+                    if self.notice_festive { "Thanks!" } else { "Fermer" },
                     Action::Cancel,
                     true,
                 );
             }
             Popup::None => {}
+        }
+    }
+    /// Two cards on the home page that explain where stereo audio and the
+    /// Allcords extensions are switched on. Returns the y below them.
+    fn home_guide(&self, c: &Canvas, left: i32, y: i32, inner_w: i32) -> i32 {
+        let pick = crate::lang::pick;
+        c.title(Area::new(left, y, inner_w / 2, 34), "Guide", 18, TEXT);
+        let title_w = c.measure("Guide", 18, Weight::Bold);
+        c.text(
+            Area::new(left + title_w + 12, y + 9, inner_w - title_w - 12, 18),
+            pick("Deux réglages à activer, profil par profil", "Two settings to switch on, profile by profile"),
+            12,
+            MUTED,
+            false,
+            false,
+        );
+        let y = y + 44;
+        let cards = [
+            (
+                Icon::Speaker,
+                pick("Audio stéréo", "Stereo audio"),
+                pick("Un son plus riche en appel et en partage d'écran.", "Richer sound in calls and screen shares."),
+                pick("Audio stéréo", "Stereo audio"),
+                pick("S'applique tout de suite à ce profil.", "Applies to that profile right away."),
+            ),
+            (
+                Icon::Puzzle,
+                pick("Extensions (Allcords)", "Extensions (Allcords)"),
+                pick("Des plugins pour personnaliser Discord.", "Plugins to customize Discord."),
+                "Extensions (Allcords)",
+                pick(
+                    "Puis Paramètres › Allcords Settings › Plugins.",
+                    "Then Settings › Allcords Settings › Plugins.",
+                ),
+            ),
+        ];
+        let columns = if inner_w >= 620 { 2 } else { 1 };
+        let gap = 12;
+        let card_w = (inner_w - (columns - 1) * gap) / columns;
+        let card_h = 226;
+        let rows = (cards.len() as i32 + columns - 1) / columns;
+        let block = Area::new(left, y, inner_w, rows * card_h + (rows - 1) * gap);
+        let key = hash_of(&("guide", inner_w, crate::lang::english()));
+        c.cached(key, block, 14, |c| {
+        for (index, (icon, title, subtitle, option, note)) in cards.iter().enumerate() {
+            let (col, row) = (index as i32 % columns, index as i32 / columns);
+            let card = Area::new(left + col * (card_w + gap), y + row * (card_h + gap), card_w, card_h);
+            c.shadow(card, 16.0, 0.9);
+            c.vgradient(card, 0x202020, 0x151515, 16.0);
+            c.outline(card, BORDER, 16.0);
+            c.sheen(card, 16.0);
+            // Header: icon, title, one-line purpose.
+            let badge = Area::new(card.x + 18, card.y + 18, 44, 44);
+            c.vgradient(badge, 0x323232, 0x222222, 12.0);
+            c.outline(badge, 0x404040, 12.0);
+            c.icon(badge, *icon, TEXT);
+            let tx = badge.right() + 14;
+            let tw = card.right() - tx - 18;
+            c.write(Area::new(tx, card.y + 19, tw, 22), title, 16, TEXT, Weight::Semibold, Align::Left, false);
+            c.text(Area::new(tx, card.y + 43, tw, 18), subtitle, 12, MUTED, false, false);
+            c.fill(Area::new(card.x + 18, card.y + 78, card.w - 36, 1), 0x2a2a2a);
+            // Three numbered steps.
+            let mut sy = card.y + 92;
+            for step in 0..3 {
+                let dot = Area::new(card.x + 18, sy, 24, 24);
+                c.round(dot, 0x262626, 0x3c3c3c, 12);
+                c.text(dot, &(step + 1).to_string(), 12, TEXT, true, true);
+                let mut x = dot.right() + 12;
+                let line = |x: i32, value: &str| {
+                    let w = c.measure(value, 13, Weight::Regular);
+                    c.text(Area::new(x, sy + 2, w + 4, 20), value, 13, SOFT, false, false);
+                    x + w
+                };
+                match step {
+                    0 => {
+                        line(x, pick("Ouvrez un profil.", "Open a profile."));
+                    }
+                    1 => {
+                        x = line(x, pick("Cliquez sur", "Click")) + 6;
+                        let chip = Area::new(x, sy, 26, 24);
+                        c.round(chip, 0x2a2a2a, 0x444444, 7);
+                        c.icon(chip, Icon::Gear, TEXT);
+                        line(chip.right() + 6, pick("en haut à droite.", "at the top right."));
+                    }
+                    _ => {
+                        x = line(x, pick("Activez", "Switch on")) + 6;
+                        let w = c.measure(option, 12, Weight::Semibold) + 18;
+                        let chip = Area::new(x, sy, w, 24);
+                        c.round(chip, 0xeeeeee, 0xeeeeee, 7);
+                        c.text(chip, option, 12, INK, true, true);
+                    }
+                }
+                sy += 32;
+            }
+            // Footnote.
+            let foot = Area::new(card.x + 18, card.bottom() - 34, card.w - 36, 18);
+            c.text(foot, note, 12, MUTED, false, false);
+        }
+        });
+        y + rows * card_h + (rows - 1) * gap + 30
+    }
+    /// The second line of a home profile card.
+    fn card_detail(&self, profile: &Profile) -> String {
+        let alias = profile
+            .username
+            .as_ref()
+            .is_some_and(|u| !u.eq_ignore_ascii_case(&profile.name));
+        if let Some(&count) = self.unread.get(&profile.id) {
+            match count {
+                0 => "Nouveaux messages".to_owned(),
+                1 => "1 mention".to_owned(),
+                n => format!("{n} mentions"),
+            }
+        } else if alias {
+            profile.name.clone()
+        } else if self.loaded.contains(&profile.id) {
+            "Session ouverte".to_owned()
+        } else if profile.needs_account_name {
+            "Connexion à terminer".to_owned()
+        } else {
+            "En veille".to_owned()
         }
     }
     fn manage_items(&self) -> Vec<(Icon, &'static str, Action, Option<bool>)> {
@@ -3092,7 +3858,12 @@ impl Ui {
                     Area::new(row.x + 38, row.y + 30, row.w - 50, 18),
                     &self
                         .audio_input
-                        .map(|n| format!("Micro : {n} canal(aux) détecté(s)"))
+                        .map(|n| {
+                            crate::lang::pick(
+                                format!("Micro : {n} canal(aux) détecté(s)"),
+                                format!("Mic: {n} channel(s) found"),
+                            )
+                        })
                         .unwrap_or_else(|| "Micro : à vérifier en vocal".into()),
                     12,
                     MUTED,
@@ -3162,7 +3933,11 @@ impl Ui {
         );
         c.text(
             Area::new(area.x + 22, area.y + 88, area.w - 44, 24),
-            &format!("Autoriser Discord à utiliser {kind} ?"),
+            &crate::lang::pick(
+                format!("Autoriser Discord à utiliser {kind} ?"),
+                format!("Allow Discord to use the {} ?", if camera { "camera" } else { "microphone" })
+                    .replace(" ?", "?"),
+            ),
             15,
             TEXT,
             false,
@@ -3226,8 +4001,11 @@ impl Ui {
             _ => "Personnalisé",
         };
         format!(
-            "{mode} · {}p · {} i/s",
-            self.share_quality.height, self.share_quality.fps
+            "{} · {}p · {} {}",
+            crate::lang::tr(mode),
+            self.share_quality.height,
+            self.share_quality.fps,
+            crate::lang::pick("i/s", "fps")
         )
     }
     /// Draws a source thumbnail (or a placeholder while its preview is captured).
@@ -3371,15 +4149,17 @@ impl Ui {
             Action::CaptureSettings,
             Style::Secondary,
         );
-        let aw = 132;
+        // Audio switch: the PC's sound goes with the picture (never Allcords or the call).
+        let audio_label = if self.share_audio { "Audio activé" } else { "Audio coupé" };
+        let aw = c.measure(audio_label, 13, Weight::Semibold) + 52;
         if area.w - lw - 120 - aw > 60 {
             self.styled_button(
                 c,
                 Area::new(area.right() - 120 - aw - 8, by, aw, 36),
                 Some(Icon::Speaker),
-                "Avec audio",
-                Action::CaptureStandard,
-                Style::Ghost,
+                audio_label,
+                Action::CaptureAudio,
+                if self.share_audio { Style::Secondary } else { Style::Ghost },
             );
         }
         self.styled_button(
@@ -3530,7 +4310,7 @@ impl Ui {
             self.button(
                 c,
                 Area::new(inner.x + index as i32 * (width + 8), third + 26, width, 36),
-                &format!("{fps} i/s"),
+                &format!("{fps} {}", crate::lang::pick("i/s", "fps")),
                 Action::CaptureFps(fps),
                 self.share_quality.fps == fps,
             );
@@ -3623,21 +4403,56 @@ impl Ui {
             );
         }
     }
-    fn draw(&mut self, c: &Canvas) {
-        self.hits.clear();
+    /// Physical area to repaint: only the open popup once it has been drawn in full,
+    /// so scrolling or hovering in it does not redraw the whole window every frame.
+    fn repaint_area(&self) -> Option<RECT> {
+        if self.popup == Popup::None || self.painted_popup != self.popup || self.tooltip_area.is_some() {
+            return None;
+        }
+        let r = self.popup_area()?.physical(self.scale);
+        Some(RECT {
+            left: r.left - 2,
+            top: r.top - 2,
+            right: r.right + 2,
+            bottom: r.bottom + 2,
+        })
+    }
+    fn draw(&mut self, c: &Canvas, dirty: &RECT) {
         self.animating = false;
         self.spinner_area = None;
+        // Inside the open popup only: the rest of the back buffer is still current.
+        if let Some(area) = self.repaint_area()
+            && dirty.left >= area.left
+            && dirty.top >= area.top
+            && dirty.right <= area.right
+            && dirty.bottom <= area.bottom
+        {
+            self.popup(c);
+            self.publish_overlay();
+            return;
+        }
+        self.painted_popup = self.popup;
+        self.hits.clear();
+        // The home banner sets it again if it still shows.
+        self.festive_logo_spot = None;
+        let t0 = std::time::Instant::now();
         c.fill(Area::new(0, 0, self.width, self.height), BG);
         self.rail(c);
+        let t1 = std::time::Instant::now();
         self.header(c);
+        let t2 = std::time::Instant::now();
         if self.page == Page::Home {
             self.home(c);
         } else if self.page != Page::Ready {
             self.loading(c);
         }
+        let t3 = std::time::Instant::now();
+        perf::parts("rail / en-tete / page", &[t1 - t0, t2 - t1, t3 - t2]);
         self.popup(c);
         self.tooltip(c);
         self.publish_overlay();
+        // Animated Christmas only while nothing sits on top (popups stay still).
+        self.festive_live = self.festive.then_some(true);
     }
     fn click(&mut self, x: i32, y: i32) {
         let action = self
@@ -3718,6 +4533,7 @@ impl Ui {
         let query = match self.popup {
             Popup::Picker => &mut self.picker_query,
             Popup::Rename => &mut self.edit_name,
+            Popup::Proxy => &mut self.edit_proxy,
             Popup::None if self.page == Page::Home => &mut self.home_query,
             _ => return,
         };
@@ -3795,12 +4611,13 @@ impl NativeShell {
         std::thread::spawn(move || avatar_worker(directory, worker_proxy, receiver));
         let scale = window.scale_factor();
         let size = window.inner_size().to_logical::<i32>(scale);
+        let festive = christmas_season();
         let state = Box::new(RefCell::new(Ui {
             proxy,
             requests,
             pictures: HashMap::new(),
             requested: HashSet::new(),
-            logo: Picture::decode(crate::LOGO, 256),
+            logo: Picture::decode(if festive { crate::LOGO_CHRISTMAS } else { crate::LOGO }, 256),
             profiles: Vec::new(),
             active: None,
             page: Page::Home,
@@ -3818,6 +4635,7 @@ impl NativeShell {
             share_previews: HashMap::new(),
             share_settings: false,
             share_quality: crate::capture::Quality::default(),
+            share_audio: true,
             share_selected: None,
             share_scroll: 0,
             permission_kind: None,
@@ -3832,10 +4650,13 @@ impl NativeShell {
             home_query: String::new(),
             picker_query: String::new(),
             edit_name: String::new(),
+            edit_proxy: String::new(),
+            proxy_error: false,
             search_focus: false,
             select_all: false,
             typing_surrogate: None,
             notice: String::new(),
+            notice_festive: false,
             rail_scroll: 0,
             home_scroll: 0,
             picker_scroll: 0,
@@ -3843,6 +4664,7 @@ impl NativeShell {
             hits: Vec::new(),
             hover: None,
             last_cutout: None,
+            painted_popup: Popup::None,
             loaded: HashSet::new(),
             unread: HashMap::new(),
             animations: HashMap::new(),
@@ -3851,6 +4673,11 @@ impl NativeShell {
             spinner: 0.0,
             tooltip_area: None,
             spinner_area: None,
+            festive,
+            festive_clock: std::time::Instant::now(),
+            tree: festive.then(|| Picture::decode(crate::CHRISTMAS_TREE, 840)).flatten(),
+            festive_live: None,
+            festive_logo_spot: None,
         }));
         unsafe {
             let instance = HINSTANCE(GetModuleHandleW(None)?.0);
@@ -3886,6 +4713,7 @@ impl NativeShell {
         }
     }
     fn invalidate(&self) {
+        SCENE_STALE.set(true);
         unsafe {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
@@ -4040,6 +4868,14 @@ impl NativeShell {
         drop(ui);
         self.invalidate();
     }
+    /// The Christmas greeting, in English, shown once after an update in the season.
+    pub fn festive_notice(&self, message: String) {
+        self.notice(message);
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.notice_festive = true;
+        }
+        self.invalidate();
+    }
     pub fn notice(&self, message: String) {
         let Ok(mut state) = self.state.try_borrow_mut() else {
             return;
@@ -4047,6 +4883,7 @@ impl NativeShell {
         if matches!(state.popup, Popup::Permission | Popup::Share) {
             state.dismiss_popup();
         }
+        state.notice_festive = false;
         state.notice = message;
         state.set_popup(Popup::Notice);
         drop(state);
@@ -4086,7 +4923,9 @@ unsafe extern "system" fn window_proc(
     }
     let state = &*state;
     let invalidate = || {
-        let _ = InvalidateRect(Some(hwnd), None, false);
+        SCENE_STALE.set(true);
+        let area = state.try_borrow().ok().and_then(|ui| ui.repaint_area());
+        let _ = InvalidateRect(Some(hwnd), area.as_ref().map(|r| r as *const RECT), false);
     };
     let point = || {
         let scale = state.try_borrow().map_or(1.0, |ui| ui.scale);
@@ -4104,46 +4943,105 @@ unsafe extern "system" fn window_proc(
             let _ = GetClientRect(hwnd, &mut rect);
             if rect.right > 0 && rect.bottom > 0 {
                 let buffer = back_buffer(dc, rect.right, rect.bottom);
+                let (w, h) = (rect.right, rect.bottom);
                 if let Some(buffer) = buffer {
+                    let tick = FESTIVE_TICK.replace(false);
+                    let mut blit = paint.rcPaint;
                     if let Ok(mut ui) = state.try_borrow_mut()
                         && let Some(canvas) = Canvas::new(buffer, ui.scale)
                     {
-                        let dirty = paint.rcPaint;
-                        gp::GdipSetClipRectI(
-                            canvas.graphics,
-                            dirty.left,
-                            dirty.top,
-                            dirty.right - dirty.left,
-                            dirty.bottom - dirty.top,
-                            gp::CombineModeReplace,
-                        );
+                        let scene = if ui.festive_live.is_some() || ui.festive { scene_buffer(dc, w, h) } else { None };
                         let started = std::time::Instant::now();
-                        ui.draw(&canvas);
+                        let dirty = paint.rcPaint;
+                        if tick && !SCENE_STALE.get() && SCENE_READY.get() && ui.festive_live.is_some()
+                            && let Some(scene) = scene
+                        {
+                            // Christmas frame: the still scene, then the moving layer on top.
+                            if ui.page != Page::Ready {
+                                let copy = std::time::Instant::now();
+                                let _ = BitBlt(buffer, 0, 0, w, h, Some(scene), 0, 0, SRCCOPY);
+                                perf::section(4, copy.elapsed());
+                                ui.festive_overlay(&canvas);
+                                blit = rect;
+                            } else {
+                                // Over Discord only the rail and the header show.
+                                let rail = Area::new(0, 0, ui.rail, ui.height).physical(ui.scale);
+                                let header = Area::new(ui.rail, 0, ui.width - ui.rail, HEADER_HEIGHT).physical(ui.scale);
+                                for r in [rail, header] {
+                                    let _ = BitBlt(buffer, r.left, r.top, r.right - r.left, r.bottom - r.top, Some(scene), r.left, r.top, SRCCOPY);
+                                }
+                                ui.festive_overlay(&canvas);
+                                let r = rail;
+                                let _ = BitBlt(dc, r.left, r.top, r.right - r.left, r.bottom - r.top, Some(buffer), r.left, r.top, SRCCOPY);
+                                blit = header;
+                            }
+                        } else {
+                            gp::GdipSetClipRectI(
+                                canvas.graphics,
+                                dirty.left,
+                                dirty.top,
+                                dirty.right - dirty.left,
+                                dirty.bottom - dirty.top,
+                                gp::CombineModeReplace,
+                            );
+                            ui.draw(&canvas, &dirty);
+                            SCENE_STALE.set(false);
+                            if ui.festive_live.is_some()
+                                && let Some(scene) = scene
+                            {
+                                let (x, y) = (dirty.left, dirty.top);
+                                let (dw, dh) = (dirty.right - dirty.left, dirty.bottom - dirty.top);
+                                let full = dw >= w && dh >= h;
+                                if full || SCENE_READY.get() {
+                                    let _ = BitBlt(scene, x, y, dw, dh, Some(buffer), x, y, SRCCOPY);
+                                    SCENE_READY.set(true);
+                                    // Whole frame again: the snow must not be cut at the
+                                    // edge of the part that changed.
+                                    if !full {
+                                        let _ = BitBlt(buffer, 0, 0, w, h, Some(scene), 0, 0, SRCCOPY);
+                                    }
+                                    gp::GdipResetClip(canvas.graphics);
+                                    ui.festive_overlay(&canvas);
+                                    blit = rect;
+                                } else {
+                                    // No still copy yet: paint everything next time.
+                                    let _ = InvalidateRect(Some(hwnd), None, false);
+                                }
+                            } else {
+                                SCENE_READY.set(false);
+                            }
+                        }
                         perf::record(started.elapsed(), &dirty);
                         if !ui.animating {
                             perf::animation_frame(false);
                         }
-                        if ui.animating {
+                        if ui.animating || ui.festive_live == Some(true) {
                             frames::start(hwnd);
                             let _ = KillTimer(Some(hwnd), ANIMATION_TIMER);
+                            let _ = KillTimer(Some(hwnd), FESTIVE_TIMER);
                         } else if ui.spinner_area.is_some() {
                             frames::stop();
+                            let _ = KillTimer(Some(hwnd), FESTIVE_TIMER);
                             SetTimer(Some(hwnd), ANIMATION_TIMER, 33, None);
+                        } else if ui.festive_live.is_some() {
+                            frames::stop();
+                            let _ = KillTimer(Some(hwnd), ANIMATION_TIMER);
+                            SetTimer(Some(hwnd), FESTIVE_TIMER, 33, None);
                         } else {
                             frames::stop();
                             let _ = KillTimer(Some(hwnd), ANIMATION_TIMER);
+                            let _ = KillTimer(Some(hwnd), FESTIVE_TIMER);
                         }
                     }
-                    let dirty = paint.rcPaint;
                     let _ = BitBlt(
                         dc,
-                        dirty.left,
-                        dirty.top,
-                        dirty.right - dirty.left,
-                        dirty.bottom - dirty.top,
+                        blit.left,
+                        blit.top,
+                        blit.right - blit.left,
+                        blit.bottom - blit.top,
                         Some(buffer),
-                        dirty.left,
-                        dirty.top,
+                        blit.left,
+                        blit.top,
                         SRCCOPY,
                     );
                 }
@@ -4210,13 +5108,39 @@ unsafe extern "system" fn window_proc(
         }
         WM_FRAME => {
             frames::taken();
-            if let Ok(mut ui) = state.try_borrow_mut() {
-                ui.step_animations();
-            }
+            FRAME_TIME.set(Some(std::time::Instant::now()));
+            let festive_only = match state.try_borrow_mut() {
+                Ok(mut ui) => {
+                    let moved = ui.step_animations();
+                    // A spinner turns with the whole page drawn again.
+                    !moved && !ui.animating && ui.spinner_area.is_none() && ui.festive_live.is_some()
+                }
+                Err(_) => false,
+            };
             perf::animation_frame(true);
-            invalidate();
+            if festive_only {
+                if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+                    // Minimized or in the tray: no frames until the window paints again.
+                    frames::stop();
+                } else {
+                    FESTIVE_TICK.set(true);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    let _ = UpdateWindow(hwnd);
+                }
+            } else {
+                invalidate();
+            }
             // Draw now, right after the refresh, so the frame makes the next one.
             let _ = UpdateWindow(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wparam.0 == FESTIVE_TIMER => {
+            if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+                let _ = KillTimer(Some(hwnd), FESTIVE_TIMER);
+            } else {
+                FESTIVE_TICK.set(true);
+                let _ = InvalidateRect(Some(hwnd), None, false);
+            }
             LRESULT(0)
         }
         WM_TIMER if wparam.0 == ANIMATION_TIMER => {

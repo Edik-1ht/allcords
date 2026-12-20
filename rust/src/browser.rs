@@ -13,15 +13,16 @@ use tao::{event_loop::EventLoopProxy, window::Window};
 use url::Url;
 use webview2_com::{
     AcceleratorKeyPressedEventHandler, AddScriptToExecuteOnDocumentCreatedCompletedHandler,
-    ClearBrowsingDataCompletedHandler, DOMContentLoadedEventHandler, DocumentTitleChangedEventHandler,
-    FocusChangedEventHandler,
+    CallDevToolsProtocolMethodCompletedHandler, ClearBrowsingDataCompletedHandler,
+    DOMContentLoadedEventHandler, DevToolsProtocolEventReceivedEventHandler,
+    DocumentTitleChangedEventHandler, FocusChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN,
         COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, ICoreWebView2_2, ICoreWebView2_8, ICoreWebView2_13,
         ICoreWebView2_17, ICoreWebView2_19, ICoreWebView2_27, ICoreWebView2Environment7, ICoreWebView2Environment12,
-        ICoreWebView2Profile2, ICoreWebView2Profile8, ICoreWebView2Settings4,
+        ICoreWebView2, ICoreWebView2Profile2, ICoreWebView2Profile8, ICoreWebView2Settings4,
     },
     NavigationCompletedEventHandler, NavigationStartingEventHandler,
     ScreenCaptureStartingEventHandler, WebMessageReceivedEventHandler, take_pwstr,
@@ -37,6 +38,8 @@ use wry::{
 
 const STEREO_SCRIPT: &str = include_str!("stereo.js");
 const ACTIVITY_SCRIPT: &str = include_str!("activity.js");
+/// Snow over Discord during the Christmas season.
+const SNOW_SCRIPT: &str = include_str!("snow.js");
 const CAPTURE_SCRIPT: &str = include_str!("native_capture.js");
 
 #[derive(serde::Deserialize)]
@@ -58,13 +61,14 @@ pub fn post_capture_frame(
     frame: &Frame,
     surface: &str,
     fps: u32,
+    audio: bool,
 ) -> Result<()> {
     ensure!(
         web.url().is_ok_and(|url| account_page(&url)),
         "La page Discord a changé."
     );
     let metadata = serde_json::json!({"type":"native-capture-frame","request":key.request,
-        "width":frame.width,"height":frame.height,"surface":surface,"fps":fps,
+        "width":frame.width,"height":frame.height,"surface":surface,"fps":fps,"audio":audio,
         "format":if frame.nv12 { "NV12" } else { "BGRA" }});
     unsafe {
         let environment = web.environment().cast::<ICoreWebView2Environment12>()?;
@@ -83,6 +87,42 @@ pub fn post_capture_frame(
         result?;
     }
     Ok(())
+}
+
+/// Sends 20 ms of the PC's sound (interleaved stereo f32, 48 kHz) to the page.
+pub fn post_capture_audio(web: &WebView, key: &Key, samples: &[f32]) -> Result<()> {
+    ensure!(
+        web.url().is_ok_and(|url| account_page(&url)),
+        "La page Discord a changé."
+    );
+    let metadata = serde_json::json!({"type":"native-capture-audio","request":key.request,
+        "frames":samples.len() / crate::audio::CHANNELS as usize,
+        "channels":crate::audio::CHANNELS,"rate":crate::audio::RATE});
+    let bytes = std::mem::size_of_val(samples);
+    unsafe {
+        let environment = web.environment().cast::<ICoreWebView2Environment12>()?;
+        let core = web.webview().cast::<ICoreWebView2_17>()?;
+        let shared = environment.CreateSharedBuffer(bytes as u64)?;
+        let mut pointer = std::ptr::null_mut();
+        shared.Buffer(&mut pointer)?;
+        ensure!(!pointer.is_null(), "Tampon audio indisponible.");
+        std::ptr::copy_nonoverlapping(samples.as_ptr().cast::<u8>(), pointer, bytes);
+        let result = core.PostSharedBufferToScript(
+            &shared,
+            COREWEBVIEW2_SHARED_BUFFER_ACCESS_READ_ONLY,
+            &HSTRING::from(metadata.to_string()),
+        );
+        let _ = shared.Close();
+        result?;
+    }
+    Ok(())
+}
+
+/// Sends a JSON message to an account's page.
+pub fn post_message(web: &WebView, value: &serde_json::Value) {
+    unsafe {
+        let _ = web.webview().PostWebMessageAsJson(&HSTRING::from(value.to_string()));
+    }
 }
 
 pub fn end_capture(web: &WebView, key: &Key, message: &str) {
@@ -219,6 +259,21 @@ pub fn discord_url(value: &str) -> Option<Url> {
     (url.host_str() == Some("discord.com") && url.port().is_none()).then_some(url)
 }
 
+/// Pages an account view may load itself: Discord's own sites (and about:blank).
+pub fn stays_in_app(value: &str) -> bool {
+    if value == "about:blank" {
+        return true;
+    }
+    let Some(url) = https_link(value) else { return false };
+    if url.port().is_some() {
+        return false;
+    }
+    let host = url.host_str().unwrap_or("");
+    ["discord.com", "discordapp.com", "discord.gg", "discord.new", "discord.gift"]
+        .iter()
+        .any(|base| host == *base || host.strip_suffix(base).is_some_and(|sub| sub.ends_with('.')))
+}
+
 pub fn account_page(value: &str) -> bool {
     discord_url(value).is_some_and(|url| {
         matches!(url.path(), "/app" | "/app/") || url.path().starts_with("/channels/")
@@ -276,15 +331,32 @@ pub fn build(
     let web = WebViewBuilder::new_with_web_context(context)
         .with_profile_name(profile.browser_name())
         .with_initialization_script(format!(
-            "window.__allcordsNativeCaptureEnabled = {native_capture};\n{CAPTURE_SCRIPT}\n{ACTIVITY_SCRIPT}\n{stereo_preference}\n{STEREO_SCRIPT}\n{background}\n{vencord}"
+            "window.__allcordsNativeCaptureEnabled = {native_capture};\n{CAPTURE_SCRIPT}\n{ACTIVITY_SCRIPT}\n{stereo_preference}\n{STEREO_SCRIPT}\n{SNOW_SCRIPT}\n{background}\n{vencord}"
         ))
-        .with_additional_browser_args(BROWSER_ARGS)
+        // The proxy, when the user set one, rides with the engine arguments: every
+        // account shares one WebView2 environment, so it is the same for all of them
+        // and only changes when Allcords starts again.
+        .with_additional_browser_args(format!("{BROWSER_ARGS}{}", crate::network::browser_argument()))
         .with_browser_accelerator_keys(false)
         .with_devtools(false)
         .with_focused(false)
         .with_visible(false)
         .with_background_color((16, 16, 16, 255))
         .with_bounds(bounds)
+        // An account view only ever shows Discord: any other page opens in the browser.
+        .with_navigation_handler({
+            let proxy = proxy.clone();
+            let id = profile.id.clone();
+            move |url| {
+                if stays_in_app(&url) {
+                    return true;
+                }
+                if https_link(&url).is_some() {
+                    let _ = proxy.send_event(Event::Link(id.clone(), generation, url));
+                }
+                false
+            }
+        })
         .with_new_window_req_handler(move |url, _| {
             if https_link(&url).is_some() {
                 let _ = popup_proxy.send_event(Event::Link(popup_id.clone(), generation, url));
@@ -388,6 +460,66 @@ pub fn build(
                         }
                         return Ok(());
                     }
+                    // A plugin's own api.log(...): Allcords has no DevTools, so the line
+                    // goes to plugin.log next to the plugins folder, where it can be read.
+                    if let Some(dir) = &message_plugins
+                        && raw.len() <= 8 * 1024
+                        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+                        && value.get("type").and_then(|t| t.as_str()) == Some("plugin-log")
+                    {
+                        if let Some(text) = value.get("text").and_then(|t| t.as_str()) {
+                            crate::vencord::append_plugin_log(dir, text);
+                        }
+                        return Ok(());
+                    }
+                    // Translation plugins (vencord/translate-bridge.js): Allcords fetches the
+                    // translation service the page's CSP refuses, off the UI thread.
+                    if message_plugins.is_some()
+                        && raw.len() <= 20 * 1024
+                        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+                        && value.get("type").and_then(|t| t.as_str()) == Some("translate-fetch")
+                    {
+                        let nonce = value.get("nonce").and_then(|n| n.as_u64()).unwrap_or(0);
+                        let url = value.get("url").and_then(|u| u.as_str()).unwrap_or("").to_string();
+                        let proxy = message_proxy.clone();
+                        let id = message_id.clone();
+                        std::thread::spawn(move || {
+                            let reply = crate::translate::fetch(nonce, &url);
+                            let _ = proxy.send_event(Event::TranslateReply(id, generation, reply));
+                        });
+                        return Ok(());
+                    }
+                    // AutoCorrect (house plugin): the page's CSP refuses api.groq.com, so
+                    // Allcords posts the request itself, off the UI thread. The key and the
+                    // text travel to the service and nowhere else — never to a log.
+                    if message_plugins.is_some()
+                        && raw.len() <= 80 * 1024
+                        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+                        && value.get("type").and_then(|t| t.as_str()) == Some("ai-fetch")
+                    {
+                        let nonce = value.get("nonce").and_then(|n| n.as_u64()).unwrap_or(0);
+                        let text = |name: &str| {
+                            value.get(name).and_then(|v| v.as_str()).unwrap_or("").to_string()
+                        };
+                        let (url, key, body) = (text("url"), text("key"), text("body"));
+                        let proxy = message_proxy.clone();
+                        let id = message_id.clone();
+                        std::thread::spawn(move || {
+                            let reply = crate::ai::fetch(nonce, &url, &key, &body);
+                            let _ = proxy.send_event(Event::TranslateReply(id, generation, reply));
+                        });
+                        return Ok(());
+                    }
+                    // Short status lines from the Allcords plugin (server invite), kept in the local log.
+                    if raw.len() <= 512
+                        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+                        && value.get("type").and_then(|t| t.as_str()) == Some("allcords-log")
+                        && let Some(line) = value.get("line").and_then(|l| l.as_str())
+                    {
+                        let line: String = line.chars().filter(|c| !c.is_control()).take(200).collect();
+                        crate::capture::stream_log(&format!("allcords: {line}"));
+                        return Ok(());
+                    }
                     // Stream statistics from native_capture.js, kept in a local log.
                     if raw.len() <= 8192
                         && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
@@ -395,6 +527,15 @@ pub fn build(
                         && let Some(stats) = value.get("stats")
                     {
                         crate::capture::stream_log(&format!("discord: {stats}"));
+                        return Ok(());
+                    }
+                    // Video received from others (activity.js), kept in the same local log.
+                    if raw.len() <= 8192
+                        && let Ok(value) = serde_json::from_str::<serde_json::Value>(&raw)
+                        && value.get("type").and_then(|t| t.as_str()) == Some("receive-stats")
+                        && let Some(streams) = value.get("streams")
+                    {
+                        crate::capture::stream_log(&format!("reception: {streams}"));
                         return Ok(());
                     }
                     // Camera start-up outcome from activity.js.
@@ -428,12 +569,18 @@ pub fn build(
                         && let Some(height) = value.get("height").and_then(|h| h.as_u64())
                         && matches!(height, 360 | 480 | 540 | 720 | 1080)
                     {
+                        // Frame rate Discord allows; absent or out of range: no limit.
+                        let fps = value
+                            .get("fps")
+                            .and_then(|f| f.as_u64())
+                            .filter(|f| (5..=60).contains(f))
+                            .unwrap_or(0) as u32;
                         let key = Key {
                             profile: message_id.clone(),
                             generation,
                             request: request.to_string(),
                         };
-                        let _ = message_proxy.send_event(Event::CaptureLimit(key, height as u32));
+                        let _ = message_proxy.send_event(Event::CaptureLimit(key, height as u32, fps));
                         return Ok(());
                     }
                     if raw.len() <= 256
@@ -583,8 +730,133 @@ pub fn build(
         )?;
     }
 
-    web.load_url(resume_url.unwrap_or_else(|| profile.start_url()))?;
+    let start = resume_url.unwrap_or_else(|| profile.start_url());
+    if profile.vencord == Some(true) {
+        widen_csp_then_load(&web, start)?;
+    } else {
+        web.load_url(start)?;
+    }
     Ok(web)
+}
+
+/// Discord pages a profile with the extensions turned on may load.
+const CSP_PATTERNS: &str = r#"{"patterns":[
+{"urlPattern":"https://discord.com/*","resourceType":"Document","requestStage":"Response"},
+{"urlPattern":"https://ptb.discord.com/*","resourceType":"Document","requestStage":"Response"},
+{"urlPattern":"https://canary.discord.com/*","resourceType":"Document","requestStage":"Response"}]}"#;
+
+/// Extensions on: every Discord document gets its Content-Security-Policy widened
+/// with the plugins' services (csp.rs) before the page runs, then the account
+/// loads. If DevTools interception is unavailable, the page loads unchanged.
+fn widen_csp_then_load(web: &WebView, url: &str) -> Result<()> {
+    unsafe {
+        let core = web.webview();
+        let receiver = core.GetDevToolsProtocolEventReceiver(&HSTRING::from("Fetch.requestPaused"))?;
+        let mut token = 0;
+        receiver.add_DevToolsProtocolEventReceived(
+            &DevToolsProtocolEventReceivedEventHandler::create(Box::new(|sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else {
+                    return Ok(());
+                };
+                let mut raw = PWSTR::null();
+                args.ParameterObjectAsJson(&mut raw)?;
+                let params: serde_json::Value =
+                    serde_json::from_str(&take_pwstr(raw)).unwrap_or_default();
+                let Some(id) = params.get("requestId").and_then(|v| v.as_str()) else {
+                    return Ok(());
+                };
+                let plain = serde_json::json!({ "requestId": id });
+                let page = params
+                    .pointer("/request/url")
+                    .and_then(|u| u.as_str())
+                    .and_then(|u| u.split(['?', '#']).next())
+                    .unwrap_or("?")
+                    .to_string();
+                // No policy to widen: the page goes through untouched.
+                let Some(headers) = params.get("responseHeaders").and_then(crate::csp::widen_headers)
+                else {
+                    continue_unchanged(&sender, &plain);
+                    return Ok(());
+                };
+                let code = params
+                    .get("responseStatusCode")
+                    .and_then(|c| c.as_u64())
+                    .unwrap_or(200);
+                // The widened headers only take effect when Allcords hands the document
+                // back itself: Chromium ignores headers passed to `Fetch.continueResponse`,
+                // which is why the policy stayed as Discord sent it. So: read the body,
+                // then fulfil the request with it and the widened policy.
+                let id = id.to_string();
+                let body_request = plain.clone();
+                let unchanged = sender.clone();
+                let fulfil = sender.clone();
+                sender.CallDevToolsProtocolMethod(
+                    &HSTRING::from("Fetch.getResponseBody"),
+                    &HSTRING::from(body_request.to_string()),
+                    &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, answer| {
+                        let answer: serde_json::Value = result
+                            .is_ok()
+                            .then(|| answer.to_string())
+                            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+                            .unwrap_or_default();
+                        let Some(body) = answer.get("body").and_then(|b| b.as_str()) else {
+                            crate::capture::stream_log("csp: page illisible, chargée telle quelle");
+                            continue_unchanged(&unchanged, &plain);
+                            return Ok(());
+                        };
+                        let body = match answer.get("base64Encoded").and_then(|b| b.as_bool()) {
+                            Some(true) => body.to_string(),
+                            _ => crate::background::base64(body.as_bytes()),
+                        };
+                        let filled = serde_json::json!({
+                            "requestId": id, "responseCode": code,
+                            "responseHeaders": headers, "body": body,
+                        });
+                        fulfil.CallDevToolsProtocolMethod(
+                            &HSTRING::from("Fetch.fulfillRequest"),
+                            &HSTRING::from(filled.to_string()),
+                            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _| {
+                                if result.is_ok() {
+                                    crate::capture::stream_log(&format!("csp: politique élargie pour {page}"));
+                                } else {
+                                    // Never leave the page hanging: let it through unchanged.
+                                    crate::capture::stream_log("csp: élargissement refusé, page chargée telle quelle");
+                                    continue_unchanged(&unchanged, &plain);
+                                }
+                                Ok(())
+                            })),
+                        )?;
+                        Ok(())
+                    })),
+                )?;
+                Ok(())
+            })),
+            &mut token,
+        )?;
+        let navigate = core.clone();
+        let url = url.to_string();
+        core.CallDevToolsProtocolMethod(
+            &HSTRING::from("Fetch.enable"),
+            &HSTRING::from(CSP_PATTERNS),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |result, _| {
+                if let Err(error) = result {
+                    crate::capture::stream_log(&format!("csp: interception indisponible ({error})"));
+                }
+                navigate.Navigate(&HSTRING::from(url.as_str()))
+            })),
+        )?;
+    }
+    Ok(())
+}
+
+fn continue_unchanged(core: &ICoreWebView2, plain: &serde_json::Value) {
+    unsafe {
+        let _ = core.CallDevToolsProtocolMethod(
+            &HSTRING::from("Fetch.continueResponse"),
+            &HSTRING::from(plain.to_string()),
+            &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))),
+        );
+    }
 }
 
 pub fn delete(web: &WebView, id: String, proxy: EventLoopProxy<Event>) -> Result<()> {
@@ -624,6 +896,33 @@ mod tests {
         assert_eq!(unread_from_title("• Discord | Amis"), Some(0));
         assert_eq!(unread_from_title("Discord | Amis"), None);
         assert_eq!(unread_from_title("(beta) Discord"), None);
+    }
+
+    #[test]
+    fn account_views_only_load_discord() {
+        for url in [
+            "https://discord.com/login",
+            "https://discord.com/channels/@me",
+            "https://canary.discord.com/app",
+            "https://discordapp.com/oauth2/authorize?x=1",
+            "https://discord.gg/abc",
+            "about:blank",
+        ] {
+            assert!(stays_in_app(url), "{url}");
+        }
+        for url in [
+            "http://discord.com/app",
+            "https://discord.com.evil.example/app",
+            "https://evildiscord.com/",
+            "https://name@discord.com/app",
+            "https://discord.com:444/app",
+            "https://example.com/",
+            "javascript:alert(1)",
+            "file:///C:/Windows",
+            "data:text/html,x",
+        ] {
+            assert!(!stays_in_app(url), "{url}");
+        }
     }
 
     #[test]

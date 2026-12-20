@@ -89,6 +89,13 @@ fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
     Some((next()?, next()?, next().unwrap_or(0)))
 }
 
+/// `1.2` or `1.2.3`, each part 1 to 6 digits.
+fn plain_version(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+    (2..=3).contains(&parts.len())
+        && parts.iter().all(|p| (1..=6).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
 pub fn is_newer(candidate: &str, current: &str) -> bool {
     match (parse_version(candidate), parse_version(current)) {
         (Some(a), Some(b)) => a > b,
@@ -114,6 +121,8 @@ fn fetch(url: &str) -> Result<Option<Release>> {
         .limit(64 * 1024)
         .read_to_string()?;
     let release: Release = serde_json::from_str(&text)?;
+    // The version also names the downloaded file: digits and dots only.
+    ensure!(plain_version(&release.version), "Numéro de version invalide.");
     if !is_newer(&release.version, CURRENT) {
         return Ok(None);
     }
@@ -276,6 +285,17 @@ mod tests {
         assert!(!is_newer("3.10.0", "3.10.0"));
         assert!(!is_newer("3.9.10", "3.10.0"));
         assert!(!is_newer("abc", "3.10.0"));
+    }
+
+    #[test]
+    fn only_plain_versions_name_the_download() {
+        for ok in ["3.12.9", "4.0", "10.200.3000"] {
+            assert!(plain_version(ok), "{ok}");
+        }
+        for bad in ["", "3", "v3.12.9", "3.12.9.1", "9.0.\\..\\x", "3..1", "3.12.9 ", "1234567.0"] {
+            assert!(!plain_version(bad), "{bad}");
+        }
+        assert!(plain_version(CURRENT), "la version d'Allcords elle-même");
     }
 
     #[test]

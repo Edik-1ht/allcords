@@ -20,6 +20,10 @@ const ALLCORDS_API: &str = include_str!("vencord/allcords-api.js");
 /// its plugins and turn one on or off, through Allcords (browser.rs).
 const PLUGINS_FOLDER_JS: &str = include_str!("vencord/plugins-folder.js");
 
+/// Hands the translation plugins' requests to Allcords (translate.rs): Discord's
+/// CSP refuses them in the page.
+const TRANSLATE_BRIDGE_JS: &str = include_str!("vencord/translate-bridge.js");
+
 /// A document-start script that applies the mod's CSS, then runs its build.
 fn build_script(css: &str, js: &str) -> String {
     let css_json = serde_json::to_string(css).unwrap_or_else(|_| "\"\"".into());
@@ -41,7 +45,10 @@ if(document.documentElement){{add();}}else{{document.addEventListener('DOMConten
 /// The bundled engine runs first, then (only when the user has dropped any)
 /// the Allcords plugin API and their own plugins from `plugins_dir`.
 pub fn injection(plugins_dir: &Path) -> String {
-    let base = format!("{PLUGINS_FOLDER_JS}\n{}", build_script(BROWSER_CSS, BROWSER_JS));
+    let base = format!(
+        "{PLUGINS_FOLDER_JS}\n{TRANSLATE_BRIDGE_JS}\n{}",
+        build_script(BROWSER_CSS, BROWSER_JS)
+    );
     let plugins = user_plugins(plugins_dir);
     if plugins.is_empty() {
         base
@@ -87,8 +94,11 @@ fn user_plugins(dir: &Path) -> String {
         if typed {
             compiled.push(crate::tsx::compile_plugin(&path));
         } else if let Ok(code) = std::fs::read_to_string(entry) {
-            let safe_name = name.replace(['\n', '\r', '*', '/'], " ");
-            out.push_str(&format!("\n// plugin: {safe_name}\ntry{{\n{code}\n}}catch(e){{console.error('[Allcords plugin {safe_name}]',e);}}\n"));
+            // The file name only goes in a line comment and in a JSON string, so a name
+            // with quotes or line breaks cannot break the script for every plugin.
+            let comment = name.replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ");
+            let label = serde_json::to_string(&format!("[Allcords plugin {name}]")).unwrap_or_else(|_| "\"[Allcords plugin]\"".into());
+            out.push_str(&format!("\n// plugin: {comment}\ntry{{\n{code}\n}}catch(e){{console.error({label},e);}}\n"));
         }
     }
     if !compiled.is_empty() {
@@ -140,6 +150,35 @@ pub fn list_plugins(dir: &Path) -> Vec<serde_json::Value> {
     }).collect()
 }
 
+/// What a plugin's own `api.log(...)` wrote, kept next to the plugins folder.
+///
+/// Allcords runs without DevTools, so a plugin author has no console: this file
+/// is the only place their plugin can say what it did. It is capped, and a line
+/// can neither be split nor run away with the file.
+pub fn append_plugin_log(plugins_dir: &Path, line: &str) {
+    let Some(dir) = plugins_dir.parent() else { return };
+    let path = dir.join("plugin.log");
+    if std::fs::metadata(&path).is_ok_and(|meta| meta.len() > 256 * 1024) {
+        let _ = std::fs::remove_file(&path);
+    }
+    let clean: String = line
+        .chars()
+        .filter(|c| !matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
+        .take(2000)
+        .collect();
+    if clean.trim().is_empty() {
+        return;
+    }
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        let _ = writeln!(file, "[{seconds}] {clean}");
+    }
+}
+
 /// Toggle a file or folder without changing its source content.
 pub fn toggle_plugin(dir: &Path, file: &str) -> &'static str {
     if file.is_empty() || file.len() > 200 || file.contains(['/', '\\', ':']) || file.starts_with('.') {
@@ -170,6 +209,10 @@ const SEED_FILES: &[(&str, &str)] = &[
     (
         "allcords-fin-et-net.js",
         include_str!("vencord/house/allcords-fin-et-net.js"),
+    ),
+    (
+        "allcords-autocorrect.js",
+        include_str!("vencord/house/allcords-autocorrect.js"),
     ),
     (
         "allcords-sans-distractions.disabled.js",
@@ -264,6 +307,12 @@ mod tests {
         assert!(!BROWSER_JS.contains("name:\"FakeNitro\""));
         assert!(!BROWSER_JS.contains("{{png:"), "images intégrées");
         assert!(injection(Path::new("does-not-exist-allcords-test")).starts_with(PLUGINS_FOLDER_JS));
+        // The translation plugins reach their services through Allcords (translate.rs).
+        assert!(injection(Path::new("does-not-exist-allcords-test")).contains(TRANSLATE_BRIDGE_JS));
+        assert!(BROWSER_JS.contains("translate.googleapis.com/translate_a/single"));
+        // BigFileUpload works without the desktop app helpers.
+        assert!(BROWSER_JS.contains("HK=VencordNative.pluginHelpers.BigFileUpload||"));
+        assert!(BROWSER_JS.contains("upload.gofile.io/uploadfile"));
     }
 
     #[test]
@@ -281,6 +330,17 @@ mod tests {
         assert!(script.find("window.__a=1;") < script.find("window.__b=1;"));
         assert!(script.contains("[Allcords plugin a.js]"));
         assert!(!script.contains("plugin: notes.txt"), "les non-.js sont ignorés");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_quote_in_a_plugin_file_name_does_not_break_the_script() {
+        let dir = std::env::temp_dir().join(format!("allcords-plugins-quote-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("it's.js"), "window.__q=1;").unwrap();
+        let script = user_plugins(&dir);
+        assert!(script.contains(r#"console.error("[Allcords plugin it's.js]",e)"#), "{script}");
+        assert!(!script.contains("'[Allcords plugin"), "plus de chaîne entre apostrophes");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

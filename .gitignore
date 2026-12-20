@@ -36,3 +36,9 @@
 *.pdb
 *.zip
 .env
+
+# Nolive keys for the Join button: filled in locally, never published
+/tools/cloudflare/join.env
+
+# Caches Python des scripts de tools/
+__pycache__/
