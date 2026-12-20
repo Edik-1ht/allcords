@@ -3657,10 +3657,10 @@ impl Ui {
         c.outline(card, if hovered { 0x3e3e3e } else { BORDER }, 16.0);
         c.sheen(card, 16.0);
         // Where this comes from, said plainly before anything else.
-        let label = if ad.house {
-            "ALLCORDS"
-        } else {
+        let label = if ad.sponsored {
             crate::lang::pick("SPONSORISÉ", "SPONSORED")
+        } else {
+            "ALLCORDS"
         };
         let chip_w = c.measure(label, 10, Weight::Bold) + 22;
         let chip = Area::new(card.x + 18, card.y + 16, chip_w, 19);

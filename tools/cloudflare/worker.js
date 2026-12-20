@@ -128,6 +128,21 @@ async function join(request, env, url) {
   }
 }
 
+// Showings and clicks of the encarts listed in sponsors.json, so an encart sold
+// directly can be billed on real numbers. Only the encart's name travels: the
+// app sends nothing about the person looking at it, and nothing is stored here
+// but a counter per encart and per day.
+async function adEvent(env, url) {
+  const nothing = new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store', ...SECURITY_HEADERS } });
+  if (!env.STATS) return nothing;
+  const id = String(url.searchParams.get('id') || '');
+  const event = String(url.searchParams.get('e') || '');
+  // A name the app itself accepts, and one of the two events: nothing else counts.
+  if (!/^[\w-]{1,64}$/.test(id) || (event !== 'view' && event !== 'click')) return nothing;
+  await count(env.STATS, `ad-${event}:${id}`).catch(e => console.error('stats', e));
+  return nothing;
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -136,6 +151,7 @@ export default {
       return Response.redirect(url.toString(), 301);
     }
     if (url.pathname === '/api/join' || url.pathname === '/api/join/config') return join(request, env, url);
+    if (url.pathname === '/api/ad' && request.method === 'GET') return adEvent(env, url);
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', ...SECURITY_HEADERS } });
     }

@@ -1,0 +1,57 @@
+{
+  "_lisezmoi": [
+    "Encarts du panneau sur l'accueil d'Allcords. Ce fichier se modifie seul :",
+    "aucune recompilation, aucune mise à jour de l'app. Mets-le en ligne avec",
+    "npx wrangler deploy depuis tools/cloudflare, l'app le relit à chaque démarrage.",
+    "",
+    "Un encart : id (court, sans espace, sert au comptage), headline, body, call,",
+    "link (https obligatoire), domain (affiché sous le texte, vide pour les nôtres),",
+    "weight (part d'affichage, 1 par défaut), from et until (AAAA-MM-JJ, facultatifs),",
+    "sponsored (true = payé, la carte affiche SPONSORISÉ ; false = ALLCORDS).",
+    "Les champs _en sont la version anglaise, utilisée quand l'app est en anglais.",
+    "",
+    "Vues et clics : https://allcords.com/api/ad?id=<id>&e=view|click, comptés dans D1.",
+    "Pour facturer : SELECT kind, SUM(n) FROM hits WHERE kind LIKE 'ad-%' GROUP BY kind"
+  ],
+  "sponsors": [
+    {
+      "id": "allcords-proxy",
+      "sponsored": false,
+      "weight": 1,
+      "headline": "Un proxy pour tous tes comptes",
+      "headline_en": "A proxy for every account",
+      "body": "Règle une seule adresse depuis le bouton PROXY de l'accueil : elle sert à tous les profils.",
+      "body_en": "Set one address from the PROXY button on the home screen: every profile goes through it.",
+      "call": "Voir le guide",
+      "call_en": "Read the guide",
+      "link": "https://allcords.com/",
+      "domain": ""
+    },
+    {
+      "id": "allcords-discord",
+      "sponsored": false,
+      "weight": 1,
+      "headline": "Rejoins le serveur Allcords",
+      "headline_en": "Join the Allcords server",
+      "body": "Les nouveautés, l'aide et les retours de bug, avec les autres personnes qui utilisent Allcords.",
+      "body_en": "Releases, help and bug reports, with the other people using Allcords.",
+      "call": "Rejoindre",
+      "call_en": "Join",
+      "link": "https://discord.gg/allcords",
+      "domain": ""
+    },
+    {
+      "id": "allcords-autocorrect",
+      "sponsored": false,
+      "weight": 1,
+      "headline": "Corrige tes fautes avant l'envoi",
+      "headline_en": "Fix your typos before sending",
+      "body": "Le plugin AutoCorrect est dans Paramètres › Allcords Settings › Plugins, bouton « Aa ».",
+      "body_en": "The AutoCorrect plugin is in Settings › Allcords Settings › Plugins, the \"Aa\" button.",
+      "call": "Comment faire",
+      "call_en": "How to",
+      "link": "https://allcords.com/",
+      "domain": ""
+    }
+  ]
+}

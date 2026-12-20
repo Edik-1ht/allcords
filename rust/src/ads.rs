@@ -21,6 +21,12 @@ use std::time::Duration;
 const HOST: &str = "server.ethicalads.io";
 /// Where an ad is asked for.
 const DECISION: &str = "https://server.ethicalads.io/api/v1/decision/";
+/// Allcords' own site, which serves the encarts sold directly.
+const SITE: &str = "allcords.com";
+/// The encarts, changed without rebuilding or updating the app.
+const SPONSORS: &str = "https://allcords.com/sponsors.json";
+/// Where a view or a click is counted, so an encart can be billed.
+const COUNT: &str = "https://allcords.com/api/ad";
 /// The name of our slot, as the régie reports it.
 const SLOT: &str = "allcords-home";
 /// Topics asked for, so the ads stay in the trade of the people using Allcords.
@@ -48,10 +54,23 @@ pub struct Ad {
     pub link: String,
     /// Shown under the ad so the destination is never a surprise.
     pub domain: String,
-    /// Asked for once the panel has been seen, to count the view.
+    /// Asked for once the panel has been seen, to count the view (régie).
     pub view_url: String,
-    /// True for one of Allcords' own notices, which counts nothing.
-    pub house: bool,
+    /// The encart's own name on Allcords' site, used to count it.
+    pub id: String,
+    /// True when someone paid for it: the card then says so.
+    pub sponsored: bool,
+}
+
+/// An encart as the site lists it, with what decides when it is shown.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Slot {
+    pub ad: Ad,
+    /// Share of the showings, 1 by default.
+    pub weight: u32,
+    /// Window it may be shown in, "AAAA-MM-JJ", empty for no limit.
+    pub from: String,
+    pub until: String,
 }
 
 /// The ad on show, and whether its view has been counted.
@@ -88,21 +107,20 @@ pub fn painted() {
     match *shown {
         None => *shown = Some(std::time::Instant::now()),
         Some(first) if first.elapsed() >= SEEN_AFTER => {
-            let url = CURRENT
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .as_ref()
-                .map(|ad| ad.view_url.clone())
-                .unwrap_or_default();
+            let ad = CURRENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
             *counted = true;
-            count_view(&url);
+            match ad {
+                Some(ad) if !ad.view_url.is_empty() => count_view(&ad.view_url),
+                Some(ad) => count_ours(&ad.id, "view"),
+                None => {}
+            }
         }
         Some(_) => {}
     }
 }
 
-/// Allcords' own notices, shown when the régie has nothing: the panel is never
-/// an empty box, and these count nothing with anyone.
+/// The notice built into the app, used only when the site cannot be reached:
+/// the panel is never an empty box, and this one counts nothing with anyone.
 pub fn house() -> Option<Ad> {
     let pick = crate::lang::pick;
     // One a day, so the panel is not the same notice for ever.
@@ -147,7 +165,8 @@ pub fn house() -> Option<Ad> {
         link: link.to_owned(),
         domain: String::new(),
         view_url: String::new(),
-        house: true,
+        id: String::new(),
+        sponsored: false,
     })
 }
 
@@ -175,15 +194,26 @@ pub fn publisher() -> String {
     PUBLISHER.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The URL when it is an https address of `host` itself.
+fn on(url: &str, host: &str) -> bool {
+    if url.is_empty() || url.len() > 512 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    // No user info and no port: the host must be exactly the one expected.
+    rest.split(['/', '?', '#']).next() == Some(host)
+}
+
 /// The URL when it is an https address of the advertising service.
 pub fn allowed(url: &str) -> Option<&str> {
-    if url.is_empty() || url.len() > 512 || url.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return None;
-    }
-    let rest = url.strip_prefix("https://")?;
-    let authority = rest.split(['/', '?', '#']).next()?;
-    // No user info and no port: the host must be exactly the service.
-    (authority == HOST).then_some(url)
+    on(url, HOST).then_some(url)
+}
+
+/// The URL when it is an https address of Allcords' own site.
+pub fn ours(url: &str) -> Option<&str> {
+    on(url, SITE).then_some(url)
 }
 
 /// Keep a string short, on a single line, and free of anything but text.
@@ -223,8 +253,107 @@ pub fn parse(text: &str) -> Option<Ad> {
         link,
         domain: clean(answer.get("link_domain")),
         view_url: allowed(&clean(answer.get("view_url"))).unwrap_or("").to_owned(),
-        house: false,
+        id: String::new(),
+        sponsored: true,
     })
+}
+
+/// Read one encart of the site's list. `None` when it cannot be shown.
+fn slot(value: &serde_json::Value, english: bool) -> Option<Slot> {
+    let field = |name: &str| {
+        // The English wording when the app is in English, the French one otherwise.
+        let english = english.then(|| value.get(format!("{name}_en"))).flatten();
+        clean(english.filter(|v| !v.as_str().unwrap_or("").is_empty()).or_else(|| value.get(name)))
+    };
+    let link = clean(value.get("link"));
+    let body = field("body");
+    // Without text or an https destination there is nothing to draw.
+    if body.is_empty() || !link.starts_with("https://") {
+        return None;
+    }
+    Some(Slot {
+        ad: Ad {
+            headline: field("headline"),
+            body,
+            call: field("call"),
+            link,
+            domain: clean(value.get("domain")),
+            view_url: String::new(),
+            id: clean(value.get("id")),
+            sponsored: value.get("sponsored").and_then(|s| s.as_bool()).unwrap_or(false),
+        },
+        weight: value.get("weight").and_then(|w| w.as_u64()).unwrap_or(1).clamp(0, 1000) as u32,
+        from: clean(value.get("from")),
+        until: clean(value.get("until")),
+    })
+}
+
+/// The encarts of the site that may be shown on `today` ("AAAA-MM-JJ").
+pub fn sponsors(text: &str, today: &str, english: bool) -> Vec<Slot> {
+    let Ok(answer) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Vec::new();
+    };
+    answer
+        .get("sponsors")
+        .and_then(|list| list.as_array())
+        .map(|list| {
+            list.iter()
+                .filter_map(|value| slot(value, english))
+                .filter(|slot| slot.weight > 0)
+                // Dates are written the same way round as they sort, so a plain
+                // comparison of the text is enough.
+                .filter(|slot| slot.from.is_empty() || slot.from.as_str() <= today)
+                .filter(|slot| slot.until.is_empty() || slot.until.as_str() >= today)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// One encart out of the list, each shown in proportion to its weight.
+pub fn pick(slots: &[Slot], seed: u64) -> Option<Ad> {
+    let total: u64 = slots.iter().map(|slot| u64::from(slot.weight)).sum();
+    if total == 0 {
+        return None;
+    }
+    let mut step = seed % total;
+    for slot in slots {
+        let weight = u64::from(slot.weight);
+        if step < weight {
+            return Some(slot.ad.clone());
+        }
+        step -= weight;
+    }
+    None
+}
+
+/// Today, as the encarts write their dates.
+fn today() -> String {
+    // Days since 1970 turned into a date, which is all the comparison needs.
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_secs() / 86_400)
+        .unwrap_or(0) as i64;
+    let (mut year, mut left) = (1970, days);
+    loop {
+        let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+        let length = if leap { 366 } else { 365 };
+        if left < length {
+            break;
+        }
+        left -= length;
+        year += 1;
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let months = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let mut month = 1;
+    for length in months {
+        if left < length {
+            break;
+        }
+        left -= length;
+        month += 1;
+    }
+    format!("{year:04}-{month:02}-{:02}", left + 1)
 }
 
 /// The agent used for both calls: short, redirect-free, and nothing of the user.
@@ -238,9 +367,33 @@ fn agent() -> ureq::Agent {
         .into()
 }
 
+/// Ask Allcords' site for its encarts, then the régie if it has none. The
+/// encarts sold directly come first: they are the ones that were paid for.
+pub fn fetch() -> Option<Ad> {
+    mine().or_else(regie)
+}
+
+/// One encart from the site's list, `None` when the list is empty or unreachable.
+fn mine() -> Option<Ad> {
+    let response = agent().get(ours(SPONSORS)?).call().ok()?;
+    if response.status().as_u16() != 200 {
+        return None;
+    }
+    let mut text = String::new();
+    response.into_body().into_reader().take(MAX_BODY).read_to_string(&mut text).ok()?;
+    let slots = sponsors(&text, &today(), crate::lang::english());
+    // A different encart from one start to the next, so the showings spread
+    // across the list instead of always falling on the same one.
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|since| since.as_nanos() as u64)
+        .unwrap_or(0);
+    pick(&slots, seed)
+}
+
 /// Ask the régie for one ad. `None` when no slug is set, when the service is
 /// unreachable, or when it has nothing to show — all of them ordinary.
-pub fn fetch() -> Option<Ad> {
+fn regie() -> Option<Ad> {
     let publisher = publisher();
     if !valid(&publisher) {
         return None;
@@ -264,7 +417,23 @@ pub fn count_view(view_url: &str) {
     let Some(url) = allowed(view_url) else {
         return;
     };
-    let url = url.to_owned();
+    ask(url.to_owned());
+}
+
+/// Count a showing or a click of one of our own encarts, so it can be billed.
+/// Only the encart's name travels: nothing about the person looking at it.
+pub fn count_ours(id: &str, event: &str) {
+    let id: String = id.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_').take(64).collect();
+    if id.is_empty() {
+        return;
+    }
+    if let Some(url) = ours(&format!("{COUNT}?id={id}&e={event}")) {
+        ask(url.to_owned());
+    }
+}
+
+/// Send a counting request without ever making the app wait for it.
+fn ask(url: String) {
     std::thread::spawn(move || {
         let _ = agent().get(&url).call();
     });
@@ -308,7 +477,7 @@ mod tests {
         assert_eq!(ad.call, "En savoir plus");
         assert_eq!(ad.domain, "exemple.com");
         assert!(ad.view_url.ends_with("/proxy/view/1/"));
-        assert!(!ad.house);
+        assert!(ad.sponsored);
     }
 
     #[test]
@@ -326,6 +495,63 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ad.view_url, "");
+    }
+
+    const LIST: &str = r#"{"sponsors":[
+        {"id":"un","body":"Premier","body_en":"First","link":"https://exemple.com/1","weight":3,
+         "headline":"Titre","headline_en":"Title","sponsored":true,"domain":"exemple.com"},
+        {"id":"deux","body":"Second","link":"https://exemple.com/2"},
+        {"id":"fini","body":"Expiré","link":"https://exemple.com/3","until":"2020-01-01"},
+        {"id":"futur","body":"Plus tard","link":"https://exemple.com/4","from":"2999-01-01"},
+        {"id":"muet","body":"Jamais","link":"https://exemple.com/5","weight":0},
+        {"id":"casse","body":"Sans lien"},
+        {"id":"pasdhttps","body":"Texte","link":"http://exemple.com/6"}
+    ]}"#;
+
+    #[test]
+    fn only_the_encarts_of_the_day_are_kept() {
+        let slots = sponsors(LIST, "2026-12-20", false);
+        let ids: Vec<&str> = slots.iter().map(|s| s.ad.id.as_str()).collect();
+        // Expired, not started, silenced, link-less and non-https are all left out.
+        assert_eq!(ids, ["un", "deux"]);
+        assert_eq!(slots[0].weight, 3);
+        assert_eq!(slots[1].weight, 1);
+        assert!(slots[0].ad.sponsored);
+        assert!(!slots[1].ad.sponsored);
+        assert_eq!(slots[0].ad.domain, "exemple.com");
+        // A date inside its window brings the expired one back, so three.
+        assert_eq!(sponsors(LIST, "2019-06-01", false).len(), 3);
+        assert!(sponsors("{}", "2026-12-20", false).is_empty());
+        assert!(sponsors("pas du json", "2026-12-20", false).is_empty());
+    }
+
+    #[test]
+    fn the_language_of_the_app_chooses_the_wording() {
+        assert_eq!(sponsors(LIST, "2026-12-20", true)[0].ad.body, "First");
+        assert_eq!(sponsors(LIST, "2026-12-20", true)[0].ad.headline, "Title");
+        // No English wording: the French one is used rather than an empty card.
+        assert_eq!(sponsors(LIST, "2026-12-20", true)[1].ad.body, "Second");
+    }
+
+    #[test]
+    fn each_encart_is_shown_in_proportion_to_its_weight() {
+        let slots = sponsors(LIST, "2026-12-20", false);
+        // Weights 3 and 1: three turns out of four for the first.
+        let shown: Vec<&str> = (0..4).map(|seed| pick(&slots, seed).unwrap().id).collect::<Vec<_>>()
+            .iter().map(|id| if id == "un" { "un" } else { "deux" }).collect();
+        assert_eq!(shown, ["un", "un", "un", "deux"]);
+        assert!(pick(&[], 0).is_none());
+    }
+
+    #[test]
+    fn today_is_written_the_way_the_encarts_are() {
+        let today = today();
+        assert_eq!(today.len(), 10);
+        let (year, rest) = today.split_at(4);
+        assert!(year.parse::<i32>().unwrap() >= 2026, "{today}");
+        let month: u32 = rest[1..3].parse().unwrap();
+        let day: u32 = rest[4..6].parse().unwrap();
+        assert!((1..=12).contains(&month) && (1..=31).contains(&day), "{today}");
     }
 
     #[test]

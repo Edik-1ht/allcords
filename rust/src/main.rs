@@ -775,6 +775,8 @@ impl App {
                             SW_SHOWNORMAL,
                         );
                     }
+                    // Counted after the page is opened: the click never waits.
+                    ads::count_ours(&ad.id, "click");
                 }
             }
             Command::OpenCredit { index } => {
