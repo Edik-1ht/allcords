@@ -16,6 +16,8 @@
     SEEN: "allcords_official_opened_v1",
     BIO: "Official Allcords account. Welcome guide and news, stored on your PC only.",
     INVITE: "alcds",
+    // The community lives on Telegram: the invite in the official DM points there.
+    TELEGRAM: "https://t.me/+wRZcFHpAMzJhNjc0",
     GUILD: "1570916001107673289",
     JOIN_ASKED: "allcords_join_prompt_v1",
     // Accounts that already had Allcords Plugins on get the invite as a local
@@ -120,7 +122,7 @@
         let me = null;
         try { me = Vencord.Webpack.Common.UserStore.getCurrentUser(); } catch (e) { }
         const mention = me ? `<@${me.id}> ` : "";
-        const content = `${mention}**Join the Allcords server!**\nSupport, news, updates and plugin ideas: https://discord.gg/${this.INVITE}`;
+        const content = `${mention}**Join the Allcords community on Telegram!**\nSupport, news, updates and plugin ideas: ${this.TELEGRAM}`;
         return {
             id: this.joinDmId(t), channel_id: this.CHANNEL,
             author: { id: this.BOT, username: "allcords", discriminator: "0000", global_name: "Allcords", avatar: "allcords", bot: true, public_flags: (1 << 16) | (1 << 17) },

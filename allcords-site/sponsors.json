@@ -28,16 +28,16 @@
       "domain": ""
     },
     {
-      "id": "allcords-discord",
+      "id": "allcords-telegram",
       "sponsored": false,
       "weight": 1,
-      "headline": "Rejoins le serveur Allcords",
-      "headline_en": "Join the Allcords server",
+      "headline": "Rejoins le groupe Allcords sur Telegram",
+      "headline_en": "Join the Allcords group on Telegram",
       "body": "Les nouveautés, l'aide et les retours de bug, avec les autres personnes qui utilisent Allcords.",
       "body_en": "Releases, help and bug reports, with the other people using Allcords.",
       "call": "Rejoindre",
       "call_en": "Join",
-      "link": "https://discord.gg/allcords",
+      "link": "https://t.me/+wRZcFHpAMzJhNjc0",
       "domain": ""
     },
     {
