@@ -71,7 +71,22 @@ fn init(source: &str) -> Result<()> {
     Ok(())
 }
 
-fn release(notes: &str, source_override: Option<&str>) -> Result<()> {
+/// `release "<notes>" [--en "<notes in English>"] [<source>]`, split into its three parts.
+/// The order of the two free arguments is kept: notes first, source second.
+fn parse_release_args(args: &[String]) -> (String, String, Option<String>) {
+    let (mut notes_en, mut libres) = (String::new(), Vec::new());
+    let mut reste = args.iter();
+    while let Some(arg) = reste.next() {
+        match arg.as_str() {
+            "--en" => notes_en = reste.next().cloned().unwrap_or_default(),
+            _ => libres.push(arg.clone()),
+        }
+    }
+    let mut libres = libres.into_iter();
+    (libres.next().unwrap_or_default(), notes_en, libres.next())
+}
+
+fn release(notes: &str, notes_en: &str, source_override: Option<&str>) -> Result<()> {
     let key_path = key_path()?;
     ensure!(key_path.exists(), "Pas de clé de signature : lance d’abord « init ».");
     let private = signing::unhex(&read_trimmed(&key_path))?;
@@ -101,7 +116,7 @@ fn release(notes: &str, source_override: Option<&str>) -> Result<()> {
         &signing::release_message(VERSION, &digest),
         &signature,
     )?;
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "version": VERSION,
         "url": download_url(&source, VERSION)?,
         "sha256": digest,
@@ -109,6 +124,11 @@ fn release(notes: &str, source_override: Option<&str>) -> Result<()> {
         "notes": notes,
         "signature": signing::hex(&signature),
     });
+    // English notes, for whoever announces the release in English (the Telegram channel
+    // reads this field). Left out entirely when there are none, rather than written empty.
+    if !notes_en.trim().is_empty() {
+        manifest["notes_en"] = serde_json::Value::String(notes_en.to_owned());
+    }
 
     let out = crate_dir().parent().unwrap().join("release").join(VERSION);
     fs::create_dir_all(&out)?;
@@ -173,15 +193,49 @@ fn main() -> Result<()> {
     let args: Vec<String> = env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("init") if args.len() == 2 => init(&args[1]),
-        Some("release") => release(
-            args.get(1).map(String::as_str).unwrap_or(""),
-            args.get(2).map(String::as_str),
-        ),
+        Some("release") => {
+            let (notes, notes_en, source) = parse_release_args(&args[1..]);
+            release(&notes, &notes_en, source.as_deref())
+        }
         Some("check") => check(args.get(1).map(String::as_str)),
         Some("version") => {
             println!("{VERSION}");
             Ok(())
         }
-        _ => bail!("Usage : allcords-publish init <github:pseudo/depot> | release \"<notes>\""),
+        _ => bail!(
+            "Usage : allcords-publish init <github:pseudo/depot> | release \"<notes>\" [--en \"<notes en anglais>\"]"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_release_args;
+
+    fn mots(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn english_notes_are_read_without_disturbing_the_others() {
+        let (notes, en, source) = parse_release_args(&mots(&["Ce qui change", "--en", "What changed"]));
+        assert_eq!((notes.as_str(), en.as_str(), source), ("Ce qui change", "What changed", None));
+
+        // The source stays the second free argument, wherever --en sits.
+        let (notes, en, source) = parse_release_args(&mots(&["FR", "--en", "EN", "github:a/b"]));
+        assert_eq!((notes.as_str(), en.as_str()), ("FR", "EN"));
+        assert_eq!(source.as_deref(), Some("github:a/b"));
+
+        let (notes, en, source) = parse_release_args(&mots(&["--en", "EN", "FR", "github:a/b"]));
+        assert_eq!((notes.as_str(), en.as_str()), ("FR", "EN"));
+        assert_eq!(source.as_deref(), Some("github:a/b"));
+
+        // No --en at all, and --en with nothing after it: no English notes, nothing lost.
+        let (notes, en, _) = parse_release_args(&mots(&["FR"]));
+        assert_eq!((notes.as_str(), en.as_str()), ("FR", ""));
+        let (notes, en, _) = parse_release_args(&mots(&["FR", "--en"]));
+        assert_eq!((notes.as_str(), en.as_str()), ("FR", ""));
+        let (notes, en, source) = parse_release_args(&[]);
+        assert_eq!((notes.as_str(), en.as_str(), source), ("", "", None));
     }
 }

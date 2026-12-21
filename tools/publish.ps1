@@ -9,7 +9,8 @@
 param(
     [string]$Init,
     [string]$Notes = "",
-    # Nouveautés en anglais pour l'annonce Discord (une ligne par nouveauté).
+    # Nouveautés en anglais (une ligne par nouveauté) : elles vont dans l'annonce Discord
+    # et dans latest.json, où le canal Telegram les lit.
     [string]$NotesEn = "",
     # Dossier de ton site sur le PC : les fichiers y sont copiés au bon endroit.
     [string]$Site
@@ -39,7 +40,7 @@ try {
     if ($LASTEXITCODE) { throw "Les tests échouent : rien n'est publié." }
     cargo build --release
     if ($LASTEXITCODE) { throw "Compilation impossible." }
-    & $tool release $Notes
+    if ($NotesEn) { & $tool release $Notes --en $NotesEn } else { & $tool release $Notes }
     if ($LASTEXITCODE) { throw "Signature impossible." }
 
     $version = (& $tool version).Trim()
