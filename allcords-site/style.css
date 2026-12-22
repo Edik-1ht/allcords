@@ -45,7 +45,8 @@ body::before{content:"";position:fixed;inset:0;pointer-events:none;z-index:100;o
 .top nav .pill{position:absolute;top:0;height:100%;border-radius:8px;background:#1b1b1b;transition:left .35s var(--ease),width .35s var(--ease),opacity .25s;opacity:0;z-index:-1}
 .top nav .gh{display:inline-flex;align-items:center;gap:6px}
 .top nav svg{width:15px;height:15px}
-.menu{display:none;margin-left:auto;width:40px;height:40px;border-radius:8px;border:1px solid var(--line-2);background:none;place-items:center}
+.top .news::after{content:"";position:absolute;top:6px;right:4px;width:7px;height:7px;border-radius:50%;background:#e8c77b}
+.menu{display:none;position:relative;margin-left:auto;width:40px;height:40px;border-radius:8px;border:1px solid var(--line-2);background:none;place-items:center}
 .menu span,.menu span::before,.menu span::after{display:block;width:16px;height:1.5px;background:#fff;position:relative;transition:transform .3s var(--ease),background .2s}
 .menu span::before,.menu span::after{content:"";position:absolute;left:0}
 .menu span::before{top:-5px}.menu span::after{top:5px}
@@ -281,7 +282,10 @@ footer p{margin:0;font-size:13px;color:var(--muted)}
 .member .user{position:relative;z-index:2;font-family:var(--mono,ui-monospace,monospace);font-size:13px;color:var(--muted)}
 @media (max-width:560px){.team{gap:10px}.member{padding:0 8px 16px;border-radius:14px}.member .ban,.member::before{height:70px}.member img{width:64px;height:64px;margin-top:-34px;border-width:3px}.member h3{font-size:17px}.member .role{font-size:10px;padding:2px 8px}.member .user{font-size:12px}}
 @media (max-width:960px){.bento{grid-template-columns:repeat(2,1fr)}.tile,.tile.wide{grid-column:span 1}.pl-grid{grid-template-columns:repeat(2,1fr)}.stats{grid-template-columns:repeat(2,1fr)}.stats>div:nth-child(3){border-left:0}.stats>div:nth-child(n+3){border-top:1px solid var(--line)}}
+@media (min-width:861px) and (max-width:1000px){.top .wrap{gap:16px}.top nav{gap:0}.top nav a{padding:7px 9px}}
 @media (max-width:860px){
+  .top .menu.news::after{top:-3px;right:-3px}
+  .top nav .news::after{top:22px;right:12px}
   .top nav{position:fixed;inset:64px 0 auto 0;flex-direction:column;gap:0;padding:8px 16px 18px;background:rgba(10,10,10,.97);border-bottom:1px solid var(--line);transform:translateY(-8px);opacity:0;pointer-events:none;transition:.3s var(--ease)}
   .open .top nav{transform:none;opacity:1;pointer-events:auto}
   .top nav a{padding:14px 8px;font-size:16px;border-bottom:1px solid var(--line);border-radius:0}

@@ -1,6 +1,8 @@
 
 // allcords.com: sends http:// to https:// and adds the security headers to every
 // file of allcords-site (served through the ASSETS binding, _redirects included).
+import { tickets } from './tickets.js';
+
 const SECURITY_HEADERS = {
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
   'Content-Security-Policy': [
@@ -159,6 +161,7 @@ export default {
     }
     if (url.pathname === '/api/join' || url.pathname === '/api/join/config') return join(request, env, url);
     if (url.pathname === '/api/ad' && request.method === 'GET') return adEvent(env, url);
+    if (url.pathname === '/api/tickets' || url.pathname.startsWith('/api/tickets/')) return tickets(request, env, url, SECURITY_HEADERS);
     if (request.method !== 'GET' && request.method !== 'HEAD') {
       return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD', ...SECURITY_HEADERS } });
     }
@@ -169,7 +172,9 @@ export default {
     if (url.pathname.startsWith('/plugins/files/')) headers.set('Content-Disposition', 'attachment');
     // Announcements and the update manifest must reach users at once; a released .exe never changes.
     const path = url.pathname;
-    if (/\.json$/.test(path) || path === '/' || path.endsWith('.html')) headers.set('Cache-Control', 'no-cache');
+    // A page has no extension in its address (/support): its type says that it is one.
+    const page = path === '/' || path.endsWith('.html') || (response.headers.get('Content-Type') || '').startsWith('text/html');
+    if (/\.json$/.test(path) || page) headers.set('Cache-Control', 'no-cache');
     else if (/^\/allcords\/\d+(\.\d+){1,2}\//.test(path)) headers.set('Cache-Control', 'public, max-age=31536000, immutable');
     else if (response.ok) headers.set('Cache-Control', 'public, max-age=3600');
     // Counted after the answer is sent: a statistics problem never slows or breaks the site.

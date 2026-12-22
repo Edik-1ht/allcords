@@ -46,6 +46,18 @@ fetch('/allcords/latest.json', {cache: 'no-store'}).then(r => r.ok ? r.json() : 
   if (m.notes) $('#release-notes').textContent = 'Version ' + m.version + ' — ' + m.notes;
 }).catch(() => {});
 
+// ---------- support: a dot on the link when the team has answered ----------
+// Asked only by a browser that has written to support (support.js keeps its codes here).
+try {
+  const codes = JSON.parse(localStorage.getItem('allcords-support') || '[]');
+  if (codes.length) fetch('/api/tickets/list', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({codes})})
+    .then(r => r.ok ? r.json() : null).then(l => {
+      if (!l || !l.mine.some(t => t.unread)) return;
+      $('#nav-support').classList.add('news'); $('#nav-support').title = 'Support has answered you';
+      $('#menu').classList.add('news');
+    }).catch(() => {});
+} catch (e) {}
+
 // ---------- reveal ----------
 const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('show'); io.unobserve(e.target); } }), {threshold: .1, rootMargin: '0px 0px -40px 0px'});
 function reveal(root) {

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Support — Allcords</title>
+<meta name="description" content="A problem with Allcords? Write to support and read the answer on the same page. No account needed.">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="canonical" href="https://allcords.com/support">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Allcords">
+<meta property="og:url" content="https://allcords.com/support">
+<meta property="og:title" content="Support — Allcords">
+<meta property="og:description" content="A problem with Allcords? Write to support and read the answer on the same page. No account needed.">
+<meta property="og:image" content="https://allcords.com/og-banner.png">
+<link rel="icon" type="image/png" href="/img/logo-64.png">
+<link rel="apple-touch-icon" href="/img/logo-192.png">
+<link rel="stylesheet" href="/style.css?v=20261223">
+<link rel="stylesheet" href="/support.css?v=20261223">
+</head>
+<body>
+<canvas id="koi" aria-hidden="true"></canvas>
+<svg class="tk-sprite" width="0" height="0" aria-hidden="true">
+  <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M4 5h16v11H9l-5 4z"/></symbol>
+  <symbol id="i-gh" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.1-1.47-1.1-1.47-.9-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.3 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.74c0 .27.18.58.69.48A10 10 0 0 0 12 2"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.6l-1.5 1.4M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.6l1.5-1.4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<header class="top" id="top">
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/img/logo-64.png" alt="" width="26" height="26">Allcords</a>
+    <nav aria-label="Sections" id="nav"><a href="/#team">Team</a><a href="/#features">Features</a><a href="/#plugins">Plugins</a><a href="/#switch">Switcher</a><a href="/#faq">FAQ</a><a href="/support" class="on" aria-current="page">Support</a><a href="https://t.me/+wRZcFHpAMzJhNjc0" class="gh" rel="noopener"><svg aria-hidden="true"><use href="#i-chat"/></svg>Telegram</a><a href="https://github.com/Edik-1ht/allcords" class="gh"><svg aria-hidden="true"><use href="#i-gh"/></svg>Source</a></nav>
+    <a class="btn btn-light" href="/download"><svg aria-hidden="true"><use href="#i-dl"/></svg>Download</a>
+    <button class="menu" id="menu" aria-label="Menu" aria-expanded="false"><span></span></button>
+  </div>
+</header>
+
+<main class="wrap tk" id="tk" data-view="new">
+  <noscript><p class="tk-nojs">Support needs JavaScript. You can also ask in the <a href="https://t.me/+wRZcFHpAMzJhNjc0" rel="noopener">Allcords Telegram group</a>.</p></noscript>
+
+  <div class="tk-intro">
+    <h1>Something not working? <span>Contact support.</span></h1>
+    <p>Tell us what happens. The answer appears on this page: no account, no email.</p>
+  </div>
+
+  <div class="tk-grid">
+    <div class="tk-panel">
+
+      <form class="tk-new" id="new" novalidate>
+        <fieldset class="tk-topics">
+          <legend>What is it about?</legend>
+          <label><input type="radio" name="topic" value="bug" checked><span>Bug in the app</span></label>
+          <label><input type="radio" name="topic" value="install"><span>Install or update</span></label>
+          <label><input type="radio" name="topic" value="account"><span>Account or sign-in</span></label>
+          <label><input type="radio" name="topic" value="share"><span>Screen share or sound</span></label>
+          <label><input type="radio" name="topic" value="plugins"><span>Plugins</span></label>
+          <label><input type="radio" name="topic" value="other"><span>Something else</span></label>
+        </fieldset>
+        <div class="tk-field"><label for="subject">Subject</label><input id="subject" name="subject" maxlength="100" autocomplete="off" placeholder="No sound when I share my screen"></div>
+        <div class="tk-field"><label for="text">What happens?</label><textarea id="text" name="text" maxlength="3000" rows="7" placeholder="What you did, what you expected, and what you see instead."></textarea></div>
+        <div class="tk-two">
+          <div class="tk-field"><label for="name">Your name <i>optional</i></label><input id="name" name="name" maxlength="40" autocomplete="nickname"></div>
+          <div class="tk-field"><label for="app">Allcords version <i>optional</i></label><input id="app" name="app" maxlength="30" autocomplete="off" placeholder="3.14.0"></div>
+        </div>
+        <div class="tk-trap" aria-hidden="true"><label>Website <input name="website" tabindex="-1" autocomplete="off"></label></div>
+        <p class="tk-error" id="new-error" role="alert" hidden></p>
+        <div class="tk-send">
+          <button class="btn btn-light btn-lg" type="submit">Send to support</button>
+          <p>Never paste a password or a Discord token. We never ask for them.</p>
+        </div>
+      </form>
+
+      <p class="tk-wait" role="status">Opening your request…</p>
+
+      <article class="tk-talk" id="talk" aria-labelledby="t-subject">
+        <header>
+          <div class="tk-meta"><span id="t-id"></span><span id="t-topic"></span><span id="t-date"></span></div>
+          <div class="tk-title"><h1 id="t-subject" tabindex="-1"></h1><span class="tk-state" id="t-state"></span></div>
+        </header>
+        <p class="tk-sent" id="t-sent" role="status" hidden>Sent to support. Come back to this page: the answer will be here.</p>
+        <ol class="tk-msgs" id="t-msgs" aria-live="polite"></ol>
+        <div class="tk-closed" id="t-closed" hidden><p>This request is closed. Is the problem back?</p><button class="btn btn-line" type="button" data-new>Contact support again</button></div>
+        <form class="tk-reply" id="reply" novalidate>
+          <label class="tk-hide" for="answer">Your message</label>
+          <textarea id="answer" maxlength="3000" rows="3" placeholder="Add a message"></textarea>
+          <p class="tk-error" id="reply-error" role="alert" hidden></p>
+          <div class="tk-send"><button class="btn btn-light" type="submit">Send message</button></div>
+        </form>
+        <footer>
+          <div><b>Read it on another device</b><span>Support code: <code id="t-code"></code></span></div>
+          <button class="btn btn-line" type="button" id="copy"><svg aria-hidden="true"><use href="#i-link"/></svg><span>Copy the link</span></button>
+        </footer>
+      </article>
+    </div>
+
+    <aside class="tk-side" aria-label="Your support requests">
+      <div class="tk-list" id="mine" hidden>
+        <div class="tk-bar"><h2>Your requests</h2><button class="btn btn-line" type="button" data-new><svg aria-hidden="true"><use href="#i-plus"/></svg>New</button></div>
+        <ul id="mine-list"></ul>
+      </div>
+      <div class="tk-list" id="near" hidden>
+        <h2>From your connection</h2>
+        <p>Opened in another browser. Its code opens it here.</p>
+        <ul id="near-list"></ul>
+      </div>
+      <form class="tk-code" id="find" novalidate>
+        <label for="code">Have a support code?</label>
+        <div><input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="XXXX-XXXX-XXXX"><button class="btn btn-line" type="submit">Open</button></div>
+        <p class="tk-error" id="find-error" role="alert" hidden></p>
+      </form>
+      <p class="tk-keep">We keep your message and a fingerprint of your IP address, so this page can find your request again. The address itself is not kept.</p>
+    </aside>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <a class="brand" href="/"><img src="/img/logo-64.png" alt="" width="26" height="26">Allcords</a>
+    <nav class="foot-links" aria-label="Links"><a href="/download">Download</a><a href="/#plugins">Plugins</a><a href="/#team">DEV Team</a><a href="/support">Support</a><a href="https://t.me/+wRZcFHpAMzJhNjc0" rel="noopener">Telegram group</a><a href="https://github.com/Edik-1ht/allcords">Source code</a><a href="/#faq">FAQ</a></nav>
+    <p>Independent project · Not affiliated with Discord Inc. · © 2026</p>
+  </div>
+</footer>
+
+<script src="/support.js?v=20261223"></script>
+<script src="/koi.js?v=20261221" defer></script>
+</body>
+</html>
