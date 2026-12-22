@@ -53,6 +53,9 @@
     let last = performance.now(), frame = 0;
     const draw = (time) => {
       frame = 0;
+      // 30 images par seconde : l'oeil ne voit pas la difference sur des flocons
+      // qui tombent, et un ecran a 75 ou 144 Hz ne fait plus le double de travail.
+      if (time - last < 31) { schedule(); return; }
       const dt = Math.min(0.05, (time - last) / 1000);
       last = time;
       ctx.setTransform(ratio, 0, 0, ratio, 0, 0);

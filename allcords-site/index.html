@@ -23,9 +23,10 @@
 <link rel="icon" type="image/png" href="/img/logo-64.png">
 <link rel="apple-touch-icon" href="/img/logo-192.png">
 <link rel="preload" as="image" href="/img/logo-512.png">
-<link rel="stylesheet" href="/style.css?v=4">
+<link rel="stylesheet" href="/style.css?v=20261222">
 </head>
 <body>
+<canvas id="koi" aria-hidden="true"></canvas>
 <svg width="0" height="0" data-style="position:absolute" aria-hidden="true">
   <symbol id="i-dl" viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-win" viewBox="0 0 24 24"><path fill="currentColor" d="M3 3h8.5v8.5H3zm9.5 0H21v8.5h-8.5zM3 12.5h8.5V21H3zm9.5 0H21V21h-8.5z"/></symbol>
@@ -38,6 +39,8 @@
   <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.3 7 10 4-1.7 7-5.5 7-10V6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
   <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5m6-5v5M6 8h12v3a6 6 0 0 1-12 0zm6 9v4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4m8-8 4 4-4 4M14 5l-4 14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+  <symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 8h14m-4-4 4 4-4 4M20 16H6m4-4-4 4 4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </svg>
 
 <div class="progress" id="progress" aria-hidden="true"></div>
@@ -174,10 +177,46 @@
     </div>
   </section>
 
+  <section id="home">
+    <div class="wrap">
+      <div class="head" data-reveal>
+        <span class="mono">04 — The home</span>
+        <h2>Black, white and gold. Every account at a glance.</h2>
+        <p class="ah-lead">New in Allcords 3.14: the home page. Hover a card, press a button, open the + : it answers softly, like the app does.</p>
+      </div>
+      <div class="ah" data-reveal>
+        <div class="win">
+          <div class="win-bar"><img src="/img/logo-64.png" alt="">Allcords<span class="ctl">— ▢ ✕</span></div>
+          <div class="ah-body">
+            <div class="ah-rail" aria-hidden="true"><img src="/img/logo-64.png" alt=""><span class="ah-ind"></span><span class="ah-av g1">G</span><span class="ah-av g2">W</span><span class="ah-av g3">F</span><span class="ah-av g4">C</span><span class="ah-av g5">A</span><span class="ah-av g6">S</span><span class="ah-add-r">+</span></div>
+            <div class="ah-main">
+              <div class="ah-headbar"><b>Allcords</b><span class="ah-find"><svg aria-hidden="true"><use href="#i-search"/></svg>Switch account<kbd>Ctrl+Shift+K</kbd></span></div>
+              <div class="ah-hero">
+                <div class="ah-copy">
+                  <div class="ah-meta"><span class="mono">6 / 30 profiles · 2 loaded</span><span class="ah-chip-sm">PROXY</span><span class="ah-lang"><i>FR</i><i class="on">EN</i></span></div>
+                  <h3>Your Discord<em>accounts</em></h3>
+                  <div class="ah-btns">
+                    <button class="ah-cap" type="button"><span class="ah-roll"><span>⇄&nbsp; Switch account</span><span>⇄&nbsp; Switch account</span></span></button>
+                    <button class="ah-ghost" type="button"><span class="ah-arrow">+</span>&nbsp; Add a profile</button>
+                    <div class="ah-radial"><span class="ah-sat g1">G</span><span class="ah-sat g2">W</span><span class="ah-sat g3">F</span><span class="ah-sat g4">C</span><button class="ah-plus" type="button" aria-label="Quick profiles" aria-expanded="false">+</button></div>
+                  </div>
+                  <span class="mono ah-credit">Extensions based on Nightcord · Equicord · Vencord (GPL-3.0)</span>
+                </div>
+                <div class="ah-medal" aria-hidden="true"><canvas class="koi-medal"></canvas><img src="/img/logo-64.png" alt=""></div>
+              </div>
+              <div class="ah-bar"><div class="ah-filters" role="group" aria-label="Filter profiles"><button class="on" type="button" data-f="all">All <b>6</b></button><button type="button" data-f="open">Open <b>2</b></button><button type="button" data-f="unread">Unread <b>2</b></button></div><span class="ah-search"><svg aria-hidden="true"><use href="#i-search"/></svg>Search a profile</span></div>
+              <div class="ah-grid"><div class="ah-card" data-kind="open"><button class="ah-cover g1" type="button" aria-label="Open @gaming"><span class="ah-tag">G</span><span class="ah-open" aria-hidden="true"><svg><use href="#i-swap"/></svg></span></button><button class="ah-dots" type="button" aria-label="Options for @gaming"><i></i><i></i><i></i></button><b>@gaming</b><small>Online</small></div><div class="ah-card" data-kind="open"><button class="ah-cover g2" type="button" aria-label="Open @work"><span class="ah-tag">W</span><span class="ah-open" aria-hidden="true"><svg><use href="#i-swap"/></svg></span></button><button class="ah-dots" type="button" aria-label="Options for @work"><i></i><i></i><i></i></button><b>@work</b><small>In a call</small></div><div class="ah-card" data-kind="unread"><button class="ah-cover g3" type="button" aria-label="Open @friends"><span class="ah-tag">F</span><span class="ah-open" aria-hidden="true"><svg><use href="#i-swap"/></svg></span></button><button class="ah-dots" type="button" aria-label="Options for @friends"><i></i><i></i><i></i></button><b>@friends</b><small>3 unread</small></div><div class="ah-card" data-kind=""><button class="ah-cover g4" type="button" aria-label="Open @community"><span class="ah-tag">C</span><span class="ah-open" aria-hidden="true"><svg><use href="#i-swap"/></svg></span></button><button class="ah-dots" type="button" aria-label="Options for @community"><i></i><i></i><i></i></button><b>@community</b><small>Asleep</small></div><div class="ah-card" data-kind=""><button class="ah-cover g5" type="button" aria-label="Open @alt"><span class="ah-tag">A</span><span class="ah-open" aria-hidden="true"><svg><use href="#i-swap"/></svg></span></button><button class="ah-dots" type="button" aria-label="Options for @alt"><i></i><i></i><i></i></button><b>@alt</b><small>Asleep</small></div><div class="ah-card" data-kind="unread"><button class="ah-cover g6" type="button" aria-label="Open @studio"><span class="ah-tag">S</span><span class="ah-open" aria-hidden="true"><svg><use href="#i-swap"/></svg></span></button><button class="ah-dots" type="button" aria-label="Options for @studio"><i></i><i></i><i></i></button><b>@studio</b><small>12 unread</small></div></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
   <section id="switch">
     <div class="wrap split" data-reveal>
       <div>
-        <span class="mono">04 — The switcher</span>
+        <span class="mono">05 — The switcher</span>
         <h2 class="h2" data-style="margin-top:16px">Find any account in under a second.</h2>
         <p>Open the switcher from anywhere in the app, start typing, and you're there. Arrow keys work too.</p>
         <div class="keys" id="keys"><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd></div>
@@ -190,7 +229,7 @@
     <div class="wrap">
       <div class="dl" data-reveal>
         <div>
-          <span class="mono">05 — Get it</span>
+          <span class="mono">06 — Get it</span>
           <h2 class="h2" data-style="margin-top:16px">Download Allcords.</h2>
           <p>Open the file, accept the terms, add your first account. That's the whole setup.</p>
           <div data-style="margin-top:28px;display:flex;flex-direction:column;gap:10px;align-items:flex-start">
@@ -210,7 +249,7 @@
   <section id="faq">
     <div class="wrap">
       <div class="head" data-reveal>
-        <span class="mono">06 — Questions</span>
+        <span class="mono">07 — Questions</span>
         <h2>Good to know.</h2>
       </div>
       <div class="faq" data-reveal>
@@ -238,6 +277,7 @@
 
 <dialog id="code-dlg"><header><span id="code-title">Plugin</span><button class="x" id="code-x" aria-label="Close">×</button></header><pre id="code-body"></pre></dialog>
 
-<script src="/app.js?v=2"></script>
+<script src="/app.js?v=20261221"></script>
+<script src="/koi.js?v=20261221" defer></script>
 </body>
 </html>

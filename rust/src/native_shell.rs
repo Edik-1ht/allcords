@@ -55,21 +55,48 @@ fn clipboard_text() -> Option<String> {
 }
 
 // Monochrome palette, from the darkest layer (the rail) to the brightest text.
-const RAIL_BG: u32 = 0x0b0b0b;
-const BG: u32 = 0x121212;
-const SURFACE: u32 = 0x1a1a1a;
+// Four steps of depth, each one a shade lighter: rail, page, card, row. Surfaces
+// carry the layout, borders only underline it.
+/// Or, blanc et noir. La page et la barre sont d'un noir franc, comme dans
+/// Liner ; les surfaces montent par paliers, et rien d'autre n'est coloré.
+/// Les calculs de mouvement du kit Allcords-UI : une courbe et la géométrie
+/// de chaque commande, en pixels logiques.
+mod motion;
+
+const RAIL_BG: u32 = 0x080808;
+const BG: u32 = 0x080808;
+const SURFACE: u32 = 0x171717;
+/// A row inside a card: the lightest surface of all.
+const RAISED: u32 = 0x242424;
 const BORDER: u32 = 0x282828;
-const TEXT: u32 = 0xf2f2f2;
-const SOFT: u32 = 0xc8c8c8;
-const MUTED: u32 = 0x949494;
-const FAINT: u32 = 0x626262;
+const TEXT: u32 = 0xffffff;
+const SOFT: u32 = 0xb5b5b5;
+const MUTED: u32 = 0xa2a2a2;
+const FAINT: u32 = 0x959595;
 /// Text drawn on white surfaces.
-const INK: u32 = 0x0e0e0e;
-const RADIUS: f32 = 8.0;
+const INK: u32 = 0x080808;
+/// The one colour in the palette: what cannot be undone, and what went wrong.
+const DANGER: u32 = 0xe0707a;
+/// The accent: the koi's own coat, taken from the fish that swims on allcords.com.
+/// It marks the one action that matters on a screen, never a whole surface.
+const ACCENT: u32 = 0xe8c77b;
+/// A touch brighter, for the moment the pointer is on it.
+const ACCENT_LIT: u32 = 0xffe6a7;
+/// The deep of that coat: text and icons laid on the accent.
+const ACCENT_INK: u32 = 0x201807;
+/// L'or métallique de la charte : les filets et les bordures qui portent
+/// l'accent sans l'allumer.
+const ACCENT_DEEP: u32 = 0xd4af37;
+/// Buttons, fields and small blocks.
+const RADIUS: f32 = 9.0;
+/// Cards, dialogs and the big panels: visibly rounder than the controls inside.
+const CARD_RADIUS: f32 = 18.0;
 const PICKER_ROW: i32 = 48;
 const GROUP_ROW: i32 = 30;
 const RAIL_GROUP: i32 = 22;
-const RAIL_GAP: i32 = 8;
+/// Gap between two rail tiles: the rounded blocks need to read one by one, not as
+/// a single column.
+const RAIL_GAP: i32 = 11;
 const WM_MOUSE_LEAVE: u32 = 0x02A3;
 const ANIMATION_TIMER: usize = 1;
 /// Christmas frames while only the rail and header show (about 30 a second).
@@ -95,11 +122,15 @@ mod frames {
 
     static WINDOW: AtomicIsize = AtomicIsize::new(0);
     static RUNNING: AtomicBool = AtomicBool::new(false);
+    /// Festive frames only: they may be spread out (see FRAME_GAP). An interface
+    /// animation, which lasts a moment, keeps the screen's full rate.
+    static CAPPED: AtomicBool = AtomicBool::new(false);
     static PENDING: AtomicBool = AtomicBool::new(false);
     static THREAD: OnceLock<std::thread::Thread> = OnceLock::new();
 
-    pub fn start(hwnd: HWND) {
+    pub fn start(hwnd: HWND, capped: bool) {
         WINDOW.store(hwnd.0 as isize, Ordering::Relaxed);
+        CAPPED.store(capped, Ordering::Relaxed);
         if RUNNING.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -122,15 +153,29 @@ mod frames {
         PENDING.store(false, Ordering::Release);
     }
 
+    /// Longest gap between two animated frames: 30 per second is smooth to the eye
+    /// for snow and twinkling lights, and costs a third of what a 75 or 144 Hz
+    /// screen would ask for.
+    const FRAME_GAP: std::time::Duration = std::time::Duration::from_millis(33);
+
     fn run() {
+        let mut posted = std::time::Instant::now() - FRAME_GAP;
         loop {
             if !RUNNING.load(Ordering::Acquire) {
                 std::thread::park();
+                posted = std::time::Instant::now() - FRAME_GAP;
                 continue;
             }
             if unsafe { DwmFlush() }.is_err() {
                 std::thread::sleep(std::time::Duration::from_millis(16));
             }
+            // Still on the screen's own beat, but only every second or third one:
+            // a whole refresh is skipped rather than half a frame drawn late.
+            let now = std::time::Instant::now();
+            if CAPPED.load(Ordering::Relaxed) && now.duration_since(posted) < FRAME_GAP {
+                continue;
+            }
+            posted = now;
             // Skip a refresh rather than queue frames when the UI thread is busy.
             if RUNNING.load(Ordering::Acquire) && !PENDING.swap(true, Ordering::AcqRel) {
                 let hwnd = HWND(WINDOW.load(Ordering::Relaxed) as _);
@@ -348,21 +393,21 @@ fn avatar_worker(
         let file = directory.join(key);
         let mut picture = std::fs::read(&file)
             .ok()
-            .and_then(|bytes| Picture::decode(&bytes, 128));
+            .and_then(|bytes| Picture::decode(&bytes, 256));
         let custom = url.contains("/avatars/") && !url.contains("/embed/avatars/");
         let request_url = if custom {
-            url.split('?').next().unwrap_or(&url).to_owned() + "?size=128"
+            url.split('?').next().unwrap_or(&url).to_owned() + "?size=256"
         } else {
             url.clone()
         };
-        if picture.is_none() || (custom && picture.as_ref().is_some_and(|p| p.width < 96)) {
+        if picture.is_none() || (custom && picture.as_ref().is_some_and(|p| p.width < 192)) {
             if let Ok(mut response) = agent.get(&request_url).call()
                 && let Ok(bytes) = response
                     .body_mut()
                     .with_config()
                     .limit(512 * 1024)
                     .read_to_vec()
-                && let Some(decoded) = Picture::decode(&bytes, 128)
+                && let Some(decoded) = Picture::decode(&bytes, 256)
             {
                 let _ = std::fs::write(file, bytes);
                 picture = Some(decoded);
@@ -399,10 +444,15 @@ impl Drop for GdiPlus {
 const PIXEL_FORMAT_ARGB: i32 = 0x0026200A;
 const PIXEL_FORMAT_PARGB: i32 = 0x000E200B;
 /// Colors without an alpha byte are opaque; `0xAARRGGBB` values keep their alpha.
+/// Le mode Noël est éteint à la demande : plus de neige, de sapin ni de logo
+/// de fête. Le calendrier reste là, il suffit de repasser ceci à true.
+const CHRISTMAS: bool = false;
 /// From 1 December to 6 January, Allcords dresses up for Christmas.
 pub fn christmas_season() -> bool {
-    let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
-    festive_day(now.wMonth, now.wDay)
+    CHRISTMAS && {
+        let now = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+        festive_day(now.wMonth, now.wDay)
+    }
 }
 fn festive_day(month: u16, day: u16) -> bool {
     month == 12 || (month == 1 && day <= 6)
@@ -417,6 +467,9 @@ fn noise(i: i32, k: u32) -> f32 {
     v ^= v >> 16;
     (v >> 8) as f32 / (1u32 << 24) as f32
 }
+/// Attention : une couleur dont l'octet de tête vaut zéro est traitée comme
+/// opaque. Une transparence calculée qui tombe à zéro par arrondi repasse donc
+/// en plein — il faut la planchéier à 1, ou ne rien dessiner.
 fn argb(color: u32) -> u32 {
     if color >> 24 == 0 {
         0xff000000 | color
@@ -929,35 +982,6 @@ impl Canvas {
             }
         }
     }
-    /// Vertical gradient (top → bottom), for raised surfaces like cards.
-    fn vgradient(&self, area: Area, top: u32, bottom: u32, radius: f32) {
-        let Some(path) = self.rounded_path(area, radius, 0.5) else {
-            return;
-        };
-        let r = area.physical(self.scale);
-        let bounds = gp::RectF {
-            X: r.left as f32,
-            Y: r.top as f32,
-            Width: (r.right - r.left).max(1) as f32,
-            Height: (r.bottom - r.top).max(1) as f32,
-        };
-        unsafe {
-            let mut brush = std::ptr::null_mut();
-            if gp::GdipCreateLineBrushFromRect(
-                &bounds,
-                argb(top),
-                argb(bottom),
-                gp::LinearGradientModeVertical,
-                gp::WrapModeTileFlipXY,
-                &mut brush,
-            ) == gp::Ok
-            {
-                gp::GdipFillPath(self.graphics, brush.cast(), path);
-                gp::GdipDeleteBrush(brush.cast());
-            }
-            gp::GdipDeletePath(path);
-        }
-    }
     /// Soft shadow cast downward by a raised surface. Two translucent black layers
     /// grow and offset down for a gentle falloff; `strength` scales the opacity
     /// (e.g. with a card's hover progress).
@@ -972,14 +996,6 @@ impl Canvas {
             let shadow = Area::new(area.x - g, area.y + dy as i32, area.w + 2 * g, area.h + g);
             self.shape(shadow, Some((a << 24) | 0x000000), None, radius + grow);
         }
-    }
-    /// A hairline of light along the top inner edge, so a surface reads as raised.
-    fn sheen(&self, area: Area, radius: f32) {
-        let r = radius as i32;
-        self.fill(
-            Area::new(area.x + r, area.y + 1, (area.w - 2 * r).max(0), 1),
-            0x16ffffff,
-        );
     }
     fn pen(&self, color: u32, width: f32) -> Option<*mut gp::GpPen> {
         unsafe {
@@ -1146,6 +1162,10 @@ impl Canvas {
     }
     fn title(&self, area: Area, value: &str, size: i32, color: u32) {
         self.write(area, value, size, color, Weight::Bold, Align::Left, false);
+    }
+    /// Section heading: large and light, the way Liner opens each of its sections.
+    fn display(&self, area: Area, value: &str, size: i32, color: u32) {
+        self.write(area, value, size, color, Weight::Regular, Align::Left, false);
     }
     fn paragraph(&self, area: Area, value: &str, size: i32, color: u32) {
         self.write(area, value, size, color, Weight::Regular, Align::Left, true);
@@ -1458,10 +1478,46 @@ fn font_families() -> (*mut gp::GpFontFamily, *mut gp::GpFontFamily) {
 }
 
 #[derive(Clone, PartialEq, Eq)]
+enum DirectoryFilter {
+    All,
+    Loaded,
+    Unread,
+}
+
+impl DirectoryFilter {
+    fn matches(&self, loaded: bool, unread: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Loaded => loaded,
+            Self::Unread => unread,
+        }
+    }
+}
+
+#[test]
+fn directory_filters_distinguish_loaded_and_unread() {
+    for loaded in [false, true] {
+        for unread in [false, true] {
+            assert!(DirectoryFilter::All.matches(loaded, unread));
+            assert_eq!(DirectoryFilter::Loaded.matches(loaded, unread), loaded);
+            assert_eq!(DirectoryFilter::Unread.matches(loaded, unread), unread);
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 enum Action {
+    Filter(DirectoryFilter),
+    ResetDirectory,
     Home,
     Add,
     Open(String),
+    /// Le menu d'une carte de profil, pour celui-là et pas pour l'ouvert.
+    CardMenu(String),
+    /// Le + de l'accueil, qui déploie quelques profils autour de lui.
+    Radial,
+    /// Le menu de la fenêtre étroite, quand la barre ne tient plus.
+    Menu,
     Reload,
     Manage,
     Picker,
@@ -1476,6 +1532,7 @@ enum Action {
     Cancel,
     Search,
     NativeCapture,
+    SharpCamera,
     CaptureSource(usize),
     CaptureStart,
     CaptureAudio,
@@ -1500,6 +1557,10 @@ enum Action {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Popup {
     None,
+    /// Les options d'un profil de l'accueil, sans avoir à l'ouvrir.
+    Card,
+    /// Accueil, changer, ajouter : ce que la barre offre quand elle est large.
+    Menu,
     Picker,
     Manage,
     Rename,
@@ -1532,6 +1593,357 @@ enum Style {
     OnLight,
 }
 
+/// Les deux carpes du site, portées en natif depuis `main.py` / `koi.js`.
+///
+/// Même anatomie, même palette, même nage : le profil du corps, les écailles,
+/// les nageoires pectorales et pelviennes, les deux lobes de la caudale, la
+/// crête dorsale et le sillage. Le script d'origine pose un caractère ASCII par
+/// point ; ici chaque point devient un grain, parce que le cache de sprites de
+/// l'interface ne tient que 160 images et qu'un atlas de glyphes le viderait à
+/// chaque image. Sur un fond à trois dixièmes d'opacité le grain et la lettre
+/// se ressemblent, et un seul pinceau suffit pour tout poser.
+mod koi {
+    use std::f32::consts::{PI, TAU};
+
+    const RADIUS: f32 = 286.0;
+    const LOOP: f32 = 15.0;
+    /// Demi-largeur du nez (s = 0) au pédoncule (s = 428).
+    const PROFILE: [(f32, f32); 12] = [
+        (0.0, 0.0), (8.0, 21.0), (25.0, 36.0), (57.0, 49.0), (105.0, 56.0),
+        (157.0, 55.0), (211.0, 47.0), (267.0, 37.0), (318.0, 26.0),
+        (367.0, 15.0), (399.0, 9.0), (428.0, 10.0),
+    ];
+    /// La robe dorée, puis la crème : du creux le plus sombre au reflet.
+    const COATS: [[u32; 4]; 2] = [
+        [0x37280e, 0x94702b, 0xeac675, 0xffe6aa],
+        [0x221f1a, 0x756c59, 0xdcd3bc, 0xfff9e6],
+    ];
+    /// Pas d'échantillonnage du corps, comme dans le script. À 9 le poisson se
+    /// lisait en points épars au lieu d'un corps.
+    const STRIDE: f32 = 6.0;
+
+    fn clamp(v: f32) -> f32 { v.clamp(0.0, 1.0) }
+    fn smooth(v: f32) -> f32 { let v = clamp(v); v * v * (3.0 - 2.0 * v) }
+
+    fn half_width(s: f32) -> f32 {
+        for pair in PROFILE.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            if s <= b.0 {
+                return a.1 + (b.1 - a.1) * smooth((s - a.0) / (b.0 - a.0));
+            }
+        }
+        PROFILE[PROFILE.len() - 1].1
+    }
+
+    /// Le grain de la peau doit être le même à chaque lancement : le script
+    /// tire un Mersenne Twister de graine 186, qu'on ne peut pas rejouer ici,
+    /// alors on hache l'indice du point. Le bruit ne vaut que ±0,05 de clarté.
+    fn noise(i: u32) -> f32 {
+        let mut x = i.wrapping_mul(2_654_435_761).wrapping_add(186);
+        x ^= x >> 15;
+        x = x.wrapping_mul(2_246_822_519);
+        x ^= x >> 13;
+        x = x.wrapping_mul(3_266_489_917);
+        x ^= x >> 16;
+        x as f32 / u32::MAX as f32
+    }
+
+    /// Les taches de pigment, dans les coordonnées du poisson.
+    fn flecks(s: f32, n: f32, variant: usize) -> f32 {
+        let v = variant as f32;
+        let cloud = (0.034 * s + 0.075 * n + v).sin()
+            + 0.69 * (0.063 * s - 0.057 * n + 1.2).cos()
+            + 0.38 * (0.113 * s + 0.13 * n).sin();
+        smooth((cloud - 0.12) / 0.86)
+    }
+
+    /// Un point du poisson : son abscisse le long de l'échine, son décalage
+    /// latéral, sa clarté, son grain et, pour une nageoire, son battement.
+    pub struct Dot {
+        pub s: f32,
+        pub n: f32,
+        pub light: f32,
+        pub patch: f32,
+        pub size: f32,
+        pub flex: f32,
+    }
+
+    /// Le corps, les nageoires et les détails, calculés une seule fois.
+    pub fn anatomy() -> &'static (Vec<Dot>, Vec<Dot>) {
+        static BODY: std::sync::OnceLock<(Vec<Dot>, Vec<Dot>)> = std::sync::OnceLock::new();
+        BODY.get_or_init(build)
+    }
+
+    fn build() -> (Vec<Dot>, Vec<Dot>) {
+        let mut skin: Vec<Dot> = Vec::new();
+        let mut fins: Vec<Dot> = Vec::new();
+        let mut seed = 0u32;
+
+        // La peau : une coupe tous les STRIDE, du museau au pédoncule.
+        let mut s = 3.0;
+        while s < 429.0 {
+            let width = half_width(s);
+            let mut n = -(width / STRIDE).floor() * STRIDE;
+            while n <= width {
+                seed += 1;
+                let eye = (s - 34.0).hypot(n.abs() - 33.0);
+                if eye < 7.0 {
+                    n += STRIDE;
+                    continue;
+                }
+                let v = n / width.max(0.001);
+                let depth = (1.0 - v * v).max(0.0).sqrt();
+                let mut light = 0.25 + 0.49 * depth + 0.14 * v;
+                if s >= 69.0 {
+                    // Les écailles : une rangée sur deux est décalée.
+                    let row = (n / 8.0).round();
+                    let scale = ((s + (row.rem_euclid(2.0)) * 5.0 - 5.0 * (n / 25.0).powi(2))
+                        * TAU / 11.0)
+                        .cos();
+                    light += 0.12 * scale.max(0.0).powi(3) * depth;
+                    light -= 0.05 * (n * TAU / 16.0).sin().abs();
+                }
+                let grain = noise(seed);
+                light += (grain - 0.5) * 0.10;
+                if s < 70.0 {
+                    // La joue attrape la lumière.
+                    light += 0.08 * (-((s - 33.0) / 31.0).powi(2) - (n / 24.0).powi(2)).exp();
+                }
+                if v.abs() > 0.88 {
+                    light += 0.07;
+                }
+                // Le caractère du script devient ici la taille du grain.
+                let ramp = clamp(light + 0.10 * grain);
+                skin.push(Dot {
+                    s,
+                    n,
+                    light,
+                    patch: 0.0,
+                    size: 1.1 + 1.5 * ramp,
+                    flex: 0.0,
+                });
+                n += STRIDE;
+            }
+            s += STRIDE;
+        }
+
+        // Pectorales et pelviennes : des rayons courbes depuis chaque racine.
+        for (root, length, span) in [(74.0f32, 105.0f32, 90.0f32), (234.0, 69.0, 55.0)] {
+            for side in [-1.0f32, 1.0] {
+                for ray in 0..10 {
+                    let cross = ray as f32 / 9.0;
+                    for j in 1..15 {
+                        let q = j as f32 / 15.0;
+                        let s = root + q * length * (0.56 + 0.44 * cross);
+                        let n = side
+                            * (half_width(root) * 0.66
+                                + span * q * (0.33 + cross * 2.0).sin()
+                                - 15.0 * q * q);
+                        let value = (0.43 + 0.18 * f32::from(ray % 3 == 0)) * (1.0 - 0.52 * q);
+                        fins.push(Dot { s, n, light: value, patch: 0.25, size: 1.0 + q, flex: q * side });
+                    }
+                }
+            }
+        }
+
+        // Les deux lobes de la caudale, fourchus et effilés.
+        for side in [-1.0f32, 1.0] {
+            for ray in 0..12 {
+                let cross = ray as f32 / 11.0;
+                for j in 1..21 {
+                    let q = j as f32 / 20.0;
+                    let length = 78.0 + 49.0 * (cross * PI * 0.81).sin();
+                    let s = 416.0 + q * length;
+                    let n = side
+                        * (3.0 + q.powf(0.85) * (9.0 + 59.0 * cross)
+                            + 11.0 * (PI * q).sin() * cross);
+                    let value = (0.56 + 0.12 * f32::from(ray % 4 == 0)) * (1.0 - 0.62 * q);
+                    fins.push(Dot { s, n, light: value, patch: 0.25, size: 1.0 + 1.2 * q, flex: q * side });
+                }
+            }
+        }
+
+        // La crête dorsale, puis les reflets sur les opercules et les barbillons.
+        let mut s = 116.0;
+        while s < 329.0 {
+            let n = 4.0 + 7.0 * ((s - 116.0) / 213.0 * PI).sin();
+            skin.push(Dot { s, n, light: 0.79, patch: 0.05, size: 1.6, flex: 0.0 });
+            s += 6.0;
+        }
+        for side in [-1.0f32, 1.0] {
+            for j in 0..10 {
+                let v = j as f32 / 9.0;
+                skin.push(Dot {
+                    s: 68.0 + 14.0 * (v * PI).sin(),
+                    n: side * (20.0 + v * 24.0),
+                    light: 0.51,
+                    patch: 0.05,
+                    size: 1.3,
+                    flex: 0.0,
+                });
+            }
+            for j in 0..9 {
+                let q = j as f32 / 8.0;
+                skin.push(Dot {
+                    s: 11.0 - q * 35.0,
+                    n: side * (13.0 + 20.0 * q + 7.0 * q * q),
+                    light: 0.66 - 0.41 * q,
+                    patch: 0.05,
+                    size: 1.1,
+                    flex: 0.0,
+                });
+            }
+        }
+        (skin, fins)
+    }
+
+
+    /// Les cent quatre-vingts poussières en suspension du script.
+    pub fn drift(out: &mut Vec<(f32, f32, f32, u32)>, view: super::Area, t: f32, scale: f32) {
+        let phase = (t / LOOP).fract() * TAU;
+        for i in 0..180u32 {
+            // Le script tire les positions une fois sur 1080 × 1119 ; on hache
+            // l'indice pour obtenir la même dispersion, stable au lancement.
+            let x = noise(i * 3 + 1) * view.w as f32;
+            let y = noise(i * 3 + 2) * view.h as f32;
+            let seed = noise(i * 3 + 3) * TAU;
+            let depth = noise(i * 3 + 7);
+            let px = view.x as f32 + x + 12.0 * scale * (phase + seed).sin();
+            let py = view.y as f32 + y + 16.0 * scale * (phase + seed * 2.0).cos();
+            let bright = 0.11 + 0.28 * depth * (0.7 + 0.3 * (3.0 * phase + seed).sin());
+            let color = super::mix(0x050505, 0x6e6e6e, bright);
+            out.push((px, py, if depth > 0.98 { 2.0 } else { 1.0 } * scale.max(0.5), 0xff000000 | color));
+        }
+    }
+
+    /// Une teinte de la robe, du creux (0) au reflet (1).
+    pub fn ink(variant: usize, v: f32) -> u32 {
+        let coat = COATS[variant];
+        let level = clamp(v) * 3.0;
+        let i = (level.floor() as usize).min(2);
+        super::mix(coat[i], coat[i + 1], level - i as f32)
+    }
+
+    /// La couleur d'un point, taches de pigment comprises, comme dans le script.
+    pub fn tone(variant: usize, light: f32, patch: f32) -> u32 {
+        let base = ink(variant, light);
+        if variant == 1 {
+            super::mix(base, ink(0, light), patch * 0.68)
+        } else {
+            super::mix(base, 0x6a250d, patch * 0.48)
+        }
+    }
+
+    /// L'échine animée : un point et sa normale le long du corps.
+    const STEP: f32 = 6.0;
+    const FIRST: f32 = -30.0;
+    const LAST: f32 = 552.0;
+    const BONES: usize = ((LAST - FIRST) / STEP) as usize + 1;
+
+    pub struct Spine {
+        variant: usize,
+        phase: f32,
+        points: [(f32, f32); BONES],
+        normals: [(f32, f32); BONES],
+    }
+
+    impl Spine {
+        pub fn new(variant: usize, time: f32) -> Self {
+            let phase = (time / LOOP).fract() * TAU;
+            let heading = phase - 1.13 + variant as f32 * PI;
+            let radius = RADIUS + 13.0 * (2.0 * phase + 0.5).sin();
+            let mut points = [(0.0, 0.0); BONES];
+            let mut normals = [(0.0, 0.0); BONES];
+            for (i, point) in points.iter_mut().enumerate() {
+                let s = FIRST + i as f32 * STEP;
+                let bend = heading - s / (RADIUS + 15.0);
+                let q = clamp(s / 540.0);
+                let sway = (0.7 + 33.0 * q.powf(1.8))
+                    * (6.0 * phase - s * 0.024 + variant as f32 * 0.7).sin();
+                let radial = radius + sway;
+                *point = (radial * bend.cos(), radial * bend.sin());
+            }
+            for i in 0..BONES {
+                let a = points[i];
+                let b = points[(i + 1).min(BONES - 1)];
+                let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                let len = dx.hypot(dy).max(0.001);
+                normals[i] = (-dy / len, dx / len);
+            }
+            Self { variant, phase, points, normals }
+        }
+
+        fn at(&self, s: f32, n: f32) -> (f32, f32) {
+            let i = (((s - FIRST) / STEP).round().max(0.0) as usize).min(BONES - 1);
+            let (p, normal) = (self.points[i], self.normals[i]);
+            (p.0 + n * normal.0, p.1 + n * normal.1)
+        }
+
+        /// Tous les grains du poisson, prêts à être posés.
+        pub fn stipple(&self, out: &mut Vec<(f32, f32, f32, u32)>, place: impl Fn((f32, f32)) -> (f32, f32), scale: f32, alpha: u32) {
+            let (skin, fins) = anatomy();
+            let flutter = 6.0 * self.phase + self.variant as f32;
+            for dot in fins {
+                let n = dot.n + 7.0 * dot.flex * (flutter - dot.s * 0.023).sin();
+                let (x, y) = place(self.at(dot.s, n));
+                let color = (alpha << 24) | (tone(self.variant, dot.light, dot.patch) & 0xffffff);
+                out.push((x, y, (dot.size * scale).max(0.6), color));
+            }
+            for dot in skin {
+                let patch = if dot.patch > 0.0 { dot.patch } else { flecks(dot.s, dot.n, self.variant) };
+                let (x, y) = place(self.at(dot.s, dot.n));
+                let color = (alpha << 24) | (tone(self.variant, dot.light, patch) & 0xffffff);
+                out.push((x, y, (dot.size * scale).max(0.6), color));
+            }
+            // L'oeil et son reflet, de chaque côté de la tête.
+            let eye = if self.variant == 0 { 0xbf8745 } else { 0xbfb597 };
+            for side in [-1.0f32, 1.0] {
+                let (x, y) = place(self.at(34.0, side * 33.0));
+                out.push((x, y, (2.6 * scale).max(1.2), (alpha << 24) | eye));
+                let (x, y) = place(self.at(29.0, side * 34.0));
+                out.push((x, y, (1.2 * scale).max(0.6), (alpha << 24) | 0xffe5b2));
+            }
+        }
+
+        /// Le halo chaud du script : quatre foyers le long du corps. L'original
+        /// l'ajoute en lumière sur une surface floutée ; ici ce sont des disques
+        /// de plus en plus larges et de plus en plus transparents, ce qui donne
+        /// le même éclaircissement sur une eau aussi sombre.
+        pub fn glow(&self, out: &mut Vec<(f32, f32, f32, u32)>, place: impl Fn((f32, f32)) -> (f32, f32), scale: f32) {
+            let warm = if self.variant == 0 { 0x58300f } else { 0x443d2a };
+            for (s, gain) in [(53.0f32, 0.85f32), (111.0, 1.0), (174.0, 0.74), (234.0, 0.42)] {
+                let (x, y) = place(self.at(s, 0.0));
+                for ring in 0..7 {
+                    let q = ring as f32 / 6.0;
+                    let radius = (28.0 + 150.0 * q) * scale;
+                    let alpha = (0x46 as f32 * gain * (1.0 - q).powi(2)) as u32;
+                    if alpha > 1 {
+                        out.push((x, y, radius, (alpha << 24) | warm));
+                    }
+                }
+            }
+        }
+
+        /// Le sillage : des particules qui filent derrière la queue.
+        pub fn wake(&self, out: &mut Vec<(f32, f32, f32, u32)>, place: impl Fn((f32, f32)) -> (f32, f32), scale: f32, alpha: u32) {
+            let heading = self.phase - 1.13 + self.variant as f32 * PI;
+            let radius = RADIUS + 13.0 * (2.0 * self.phase + 0.5).sin();
+            for j in 0..64 {
+                let q = j as f32 / 64.0;
+                let grain = (j as f32 * 64.7 + self.variant as f32 * 10.0).sin();
+                let bend = heading - 1.73 - q * 0.84;
+                let spread = (19.0 + q * 51.0) * grain;
+                let r = radius + spread + 13.0 * (3.0 * self.phase - q * 7.0 + j as f32 * 0.23).sin();
+                let (x, y) = place((r * bend.cos(), r * bend.sin()));
+                let level = (0.08 + 0.19 * (1.0 - q).powi(2))
+                    * (0.73 + 0.27 * (5.0 * self.phase + j as f32).sin());
+                let color = super::mix(0x04090c, ink(self.variant, 0.66), level);
+                out.push((x, y, if j % 13 == 0 { 2.0 * scale } else { scale }.max(0.6), (alpha << 24) | (color & 0xffffff)));
+            }
+        }
+    }
+}
+
 fn button_palette(primary: bool, hovered: bool, light_surface: bool) -> (u32, u32, u32) {
     if light_surface {
         (
@@ -1540,8 +1952,11 @@ fn button_palette(primary: bool, hovered: bool, light_surface: bool) -> (u32, u3
             if hovered { 0x383838 } else { 0x2a2a2a },
         )
     } else if primary {
-        let background = if hovered { 0xd2d2d2 } else { TEXT };
-        (background, INK, background)
+        // The koi's coat: the one action a screen really asks for.
+        // L'or champagne au repos, l'or lumineux sous la souris, et un filet
+        // d'or métallique qui tient le bord : la charte ne les mélange pas.
+        let background = if hovered { ACCENT_LIT } else { ACCENT };
+        (background, ACCENT_INK, if hovered { ACCENT } else { ACCENT_DEEP })
     } else {
         (
             if hovered { 0x333333 } else { 0x262626 },
@@ -1607,6 +2022,7 @@ struct Ui {
     audio_input: Option<u8>,
     busy: bool,
     native_capture: bool,
+    sharp_camera: bool,
     vencord: bool,
     capturing: bool,
     /// A newer Allcords: version and where the update stands.
@@ -1630,6 +2046,16 @@ struct Ui {
     rail: i32,
     popup: Popup,
     home_query: String,
+    filter: DirectoryFilter,
+    koi_area: Option<Area>,
+    /// Le profil que le menu d'une carte vise. Vide, les actions portent sur
+    /// le profil ouvert, comme avant.
+    menu_profile: Option<String>,
+    /// Le + de l'accueil est déployé.
+    radial: bool,
+    /// Le dernier appui sur une commande : sa zone, le point touché et
+    /// l'instant, pour l'onde qui en part.
+    press: Option<(Area, i32, i32, std::time::Instant)>,
     picker_query: String,
     edit_name: String,
     /// The proxy address being typed, and whether the last save was refused.
@@ -1736,6 +2162,22 @@ impl Ui {
         });
         results
     }
+    fn directory(&self) -> Vec<Profile> {
+        let mut results = self.sorted(&self.home_query);
+        results.retain(|p| self.filter.matches(
+            self.loaded.contains(&p.id),
+            self.unread.contains_key(&p.id),
+        ));
+        results
+    }
+    /// Le profil sur lequel portent renommage et suppression : celui que le
+    /// menu d'une carte a désigné, sinon le profil ouvert.
+    fn menu_target(&self) -> Option<&Profile> {
+        match &self.menu_profile {
+            Some(id) => self.profiles.iter().find(|p| &p.id == id),
+            None => self.current(),
+        }
+    }
     fn current(&self) -> Option<&Profile> {
         self.profiles
             .iter()
@@ -1798,6 +2240,11 @@ impl Ui {
             Popup::Picker => (self.height - 34).min(540),
             Popup::Rename => 236,
             Popup::Proxy => 300,
+            Popup::Menu => {
+                let w = 248.min(self.width - 24);
+                return Some(Area::new(self.rail + 10, HEADER_HEIGHT + 6, w, 152));
+            }
+            Popup::Card => 268,
             Popup::Remove => 270,
             Popup::Notice if self.notice_festive => 300,
             Popup::Notice => 220,
@@ -1810,7 +2257,7 @@ impl Ui {
         Some(Area::new((self.width - w) / 2, (self.height - h) / 2, w, h))
     }
     fn publish_overlay(&mut self) {
-        let radius = if self.popup == Popup::None { 8.0 } else { 12.0 };
+        let radius = if self.popup == Popup::None { 11.0 } else { CARD_RADIUS };
         let cutout = self.popup_area().or(self.tooltip_area).map(|area| {
             let r = area.physical(self.scale);
             Cutout::from_bounds(
@@ -1818,7 +2265,7 @@ impl Ui {
                 r.top,
                 r.right,
                 r.bottom,
-                (radius * self.scale).round() as i32,
+                (f64::from(radius) * self.scale).round() as i32,
             )
         });
         if cutout != self.last_cutout {
@@ -1834,6 +2281,13 @@ impl Ui {
             self.share_previews.clear();
             self.share_sources.clear();
         }
+        if popup == Popup::None {
+            self.menu_profile = None;
+        }
+        if popup != Popup::None && popup != self.popup {
+            // Elle apparaît en fondu au lieu de surgir d'un coup.
+            self.animations.insert("popup:open".to_owned(), (0.0, 1.0));
+        }
         self.popup = popup;
         self.search_focus = matches!(popup, Popup::Picker | Popup::Rename | Popup::Proxy);
         self.select_all = matches!(popup, Popup::Rename | Popup::Proxy);
@@ -1848,7 +2302,7 @@ impl Ui {
                 .unwrap_or(0);
         }
         if popup == Popup::Rename {
-            self.edit_name = self.current().map(|p| p.name.clone()).unwrap_or_default();
+            self.edit_name = self.menu_target().map(|p| p.name.clone()).unwrap_or_default();
         }
         if popup == Popup::Proxy {
             self.edit_proxy = crate::network::address();
@@ -1892,6 +2346,16 @@ impl Ui {
                     }
                 }
             }
+            Action::Menu => self.set_popup(if self.popup == Popup::Menu {
+                Popup::None
+            } else {
+                Popup::Menu
+            }),
+            Action::Radial => self.radial = !self.radial,
+            Action::CardMenu(id) => {
+                self.menu_profile = Some(id.clone());
+                self.set_popup(Popup::Card);
+            }
             Action::Rename => self.set_popup(Popup::Rename),
             Action::Remove => self.set_popup(Popup::Remove),
             Action::Cancel => self.dismiss_popup(),
@@ -1906,6 +2370,9 @@ impl Ui {
             }
             Action::NativeCapture => self.send(Command::SetNativeCapture {
                 enabled: !self.native_capture,
+            }),
+            Action::SharpCamera => self.send(Command::SetSharpCamera {
+                enabled: !self.sharp_camera,
             }),
             Action::CaptureSource(index) => {
                 self.share_selected = Some(index);
@@ -1926,6 +2393,10 @@ impl Ui {
                     2 => crate::capture::Quality {
                         height: 1080,
                         fps: 15,
+                    },
+                    3 => crate::capture::Quality {
+                        height: 1080,
+                        fps: 60,
                     },
                     _ => crate::capture::Quality::default(),
                 };
@@ -1951,6 +2422,15 @@ impl Ui {
                 }
                 self.set_popup(Popup::None);
                 self.send(Command::StopNativeCapture);
+            }
+            Action::ResetDirectory => {
+                self.home_query.clear();
+                self.filter = DirectoryFilter::All;
+                self.home_scroll = 0;
+            }
+            Action::Filter(filter) => {
+                self.filter = filter;
+                self.home_scroll = 0;
             }
             Action::Search => self.search_focus = true,
             Action::Stereo => self.send(Command::SetStereo {
@@ -1989,7 +2469,7 @@ impl Ui {
                 self.send(Command::CloseProfile)
             }
             Action::Confirm => {
-                let id = self.active.clone();
+                let id = self.menu_target().map(|p| p.id.clone());
                 match self.popup {
                     Popup::Permission => {}
                     Popup::Share => self.activate(Action::CaptureStart),
@@ -2043,10 +2523,15 @@ impl Ui {
     }
     /// Eases a value toward `target`; a timer keeps repainting until every value settles.
     fn animate(&mut self, key: &str, target: f32) -> f32 {
-        let entry = self
-            .animations
-            .entry(key.to_owned())
-            .or_insert((target, target));
+        // Drawn again at every frame: the key is only copied the first time, not
+        // allocated for each element of each image.
+        let entry = if self.animations.contains_key(key) {
+            self.animations.get_mut(key).expect("just found")
+        } else {
+            self.animations
+                .entry(key.to_owned())
+                .or_insert((target, target))
+        };
         entry.1 = target;
         if (entry.0 - target).abs() > 0.002 {
             self.animating = true;
@@ -2133,9 +2618,42 @@ impl Ui {
                 }
                 mix(SOFT, TEXT, t)
             }
+            Style::Primary => {
+                // La capsule du kit : un filet d'or au repos, l'or plein quand
+                // la souris arrive. L'or se pose par-dessus ce qu'il y a
+                // derrière, donc le bandeau et les carpes restent visibles.
+                let radius = area.h as f32 / 2.0;
+                let alpha = (t * 255.0) as u32;
+                if alpha > 2 {
+                    c.fill_round(area, (alpha << 24) | ACCENT, radius);
+                }
+                c.outline(area, mix(ACCENT_DEEP, ACCENT_LIT, t), radius);
+                if t > 0.02 && t < 0.98 {
+                    // Un reflet traverse la capsule pendant qu'elle se remplit.
+                    let saved = c.clip(area);
+                    let band = area.h as f32 * 0.9;
+                    let cx = area.x as f32 - band + t * (area.w as f32 + band * 2.0);
+                    let sheen = ((t * std::f32::consts::PI).sin() * 104.0) as u32;
+                    if sheen > 0 {
+                        let (top, bottom) = (area.y as f32 - 2.0, area.bottom() as f32 + 2.0);
+                        let lean = area.h as f32 * 0.45;
+                        c.polygon(
+                            &[
+                                (cx + lean, top),
+                                (cx + lean + band, top),
+                                (cx + band, bottom),
+                                (cx, bottom),
+                            ],
+                            (sheen << 24) | 0xffffff,
+                        );
+                    }
+                    c.restore(saved);
+                }
+                mix(ACCENT, 0x110f09, t)
+            }
             _ => {
                 let light = style == Style::OnLight;
-                let primary = style == Style::Primary;
+                let primary = false;
                 let (b0, ink, e0) = button_palette(primary, false, light);
                 let (b1, _, e1) = button_palette(primary, true, light);
                 c.round(area, mix(b0, b1, t), mix(e0, e1, t), RADIUS as i32);
@@ -2148,22 +2666,33 @@ impl Ui {
         let total = text_w + icon.map_or(0, |_| icon_side + 8);
         let mut x = area.x + ((area.w - total) / 2).max(8);
         if let Some(icon) = icon {
+            // Sur « Ajouter un profil », l'icône part vers la droite au survol.
+            let slide = if action == Action::Add {
+                motion::sample(t, area.w as f32, area.h as f32, 0.0).arrow_x.round() as i32
+            } else {
+                0
+            };
             c.icon(
-                Area::new(x, area.y + (area.h - icon_side) / 2, icon_side, icon_side),
+                Area::new(x + slide, area.y + (area.h - icon_side) / 2, icon_side, icon_side),
                 icon,
                 ink,
             );
             x += icon_side + 8;
         }
-        c.write(
-            Area::new(x, area.y, area.right() - x - 6, area.h),
-            text,
-            size,
-            ink,
-            Weight::Semibold,
-            Align::Left,
-            false,
-        );
+        let label = Area::new(x, area.y, area.right() - x - 6, area.h);
+        if style == Style::Primary && !disabled {
+            // Le libellé sort par le haut pendant que le même revient par le
+            // bas : une seule ligne est lisible à la fois, le reste est coupé.
+            let saved = c.clip(area);
+            for dy in motion::sample(t, area.w as f32, area.h as f32, 0.0).label_y {
+                let mut line = label;
+                line.y += dy.round() as i32;
+                c.write(line, text, size, ink, Weight::Semibold, Align::Left, false);
+            }
+            c.restore(saved);
+        } else {
+            c.write(label, text, size, ink, Weight::Semibold, Align::Left, false);
+        }
         if !disabled {
             self.hits.push(Hit { area, action });
         }
@@ -2240,10 +2769,31 @@ impl Ui {
         }
     }
     fn toggle(&self, c: &Canvas, area: Area, on: f32) {
-        c.fill_round(area, mix(0x3a3a3a, TEXT, on), area.h as f32 / 2.0);
+        // La piste : le gris des bordures éteinte, l'or champagne allumée, et
+        // dans les deux cas un filet qui tient le bord — en or métallique quand
+        // c'est allumé, pour que l'aplat ne flotte pas.
+        c.round(
+            area,
+            mix(BORDER, ACCENT, on),
+            mix(0x3a3a3a, ACCENT_DEEP, on),
+            (area.h / 2) as i32,
+        );
         let knob = area.h - 6;
-        let x = area.x + 3 + ((area.w - knob - 6) as f32 * on).round() as i32;
-        c.circle(Area::new(x, area.y + 3, knob, knob), mix(0xbdbdbd, INK, on));
+        let travel = area.w - knob - 6;
+        // La pastille s'étire en chemin et reprend sa forme en arrivant : c'est
+        // ce qui fait qu'un interrupteur paraît souple au lieu de sauter d'un
+        // bord à l'autre.
+        let stretch = ((on * std::f32::consts::PI).sin() * knob as f32 * 0.34).round() as i32;
+        let low = area.x + 3;
+        let high = (area.right() - 3 - knob - stretch).max(low);
+        let _ = travel;
+        let knob_x = motion::sample(on, area.w as f32, area.h as f32, 0.0).knob_x;
+        let x = (area.x + knob_x.round() as i32 - stretch / 2).clamp(low, high);
+        c.fill_round(
+            Area::new(x, area.y + 3, knob + stretch, knob),
+            mix(0xb5b5b5, INK, on),
+            knob as f32 / 2.0,
+        );
     }
     fn initial(profile: &Profile) -> String {
         profile
@@ -2302,14 +2852,14 @@ impl Ui {
                 ring,
                 (badge.h + 6) as f32 / 2.0,
             );
-            c.fill_round(badge, TEXT, badge.h as f32 / 2.0);
+            c.fill_round(badge, ACCENT, badge.h as f32 / 2.0);
             c.write(badge, &text, (h * 3 / 4).max(10), INK, Weight::Bold, Align::Center, false);
             return;
         }
         let d = (area.w / 4).clamp(7, 11);
         let dot = Area::new(area.right() - d + 1, area.bottom() - d + 1, d, d);
         c.circle(Area::new(dot.x - 2, dot.y - 2, d + 4, d + 4), ring);
-        c.circle(dot, 0xe8e8e8);
+        c.circle(dot, ACCENT);
     }
     fn rail_layout(&self) -> (i32, Area, i32, Area) {
         let size = self.rail_icon_size();
@@ -2320,7 +2870,7 @@ impl Ui {
     fn rail(&mut self, c: &Canvas) {
         c.fill(Area::new(0, 0, self.rail, self.height), RAIL_BG);
         // Crisp hairline separating the rail from the content area.
-        c.fill(Area::new(self.rail - 1, 0, 1, self.height), 0x1d1d1d);
+        c.fill(Area::new(self.rail - 1, 0, 1, self.height), 0x151515);
         let (size, home, list_top, add) = self.rail_layout();
         let rail_mid = self.rail / 2;
         let separator = |c: &Canvas, y: i32| {
@@ -2341,8 +2891,9 @@ impl Ui {
                 0.0
             },
         );
-        self.pill(c, home, pill);
-        let radius = size as f32 / 2.0 + (size as f32 * 0.3 - size as f32 / 2.0) * t;
+        self.pill(c, home, pill, false);
+        // Rounded square, always: the rail reads as a row of tiles, not of bubbles.
+        let radius = size as f32 * 0.32;
         if let Some(logo) = &self.logo {
             c.image(home, logo, radius);
         } else {
@@ -2393,9 +2944,7 @@ impl Ui {
                 if active {
                     1.0
                 } else if hovered {
-                    0.5
-                } else if self.unread.contains_key(&profile.id) {
-                    0.2
+                    0.55
                 } else {
                     0.0
                 },
@@ -2403,8 +2952,9 @@ impl Ui {
             if visible.h <= 0 {
                 continue;
             }
-            self.pill(c, area, pill);
-            let radius = size as f32 / 2.0 + (size as f32 * 0.3 - size as f32 / 2.0) * t;
+            let unread = !active && self.unread.contains_key(&profile.id);
+            self.pill(c, area, pill, unread);
+            let radius = size as f32 * 0.32;
             let draw = |c: &Canvas| {
                 self.avatar_shape(c, area, &profile, radius, t);
                 self.status(c, area, &profile, RAIL_BG);
@@ -2437,13 +2987,13 @@ impl Ui {
         let can_add = !self.disabled(&Action::Add);
         let add_hover = can_add && self.hovered(&Action::Add, add);
         let t = self.animate("rail:add", if add_hover { 1.0 } else { 0.0 });
-        let radius = size as f32 / 2.0 + (size as f32 * 0.3 - size as f32 / 2.0) * t;
-        c.fill_round(add, mix(0x1c1c1c, TEXT, t), radius);
+        let radius = size as f32 * 0.32;
+        c.fill_round(add, mix(0x262116, ACCENT, t), radius);
         c.icon(
             add,
             Icon::Plus,
             if can_add {
-                mix(0xd0d0d0, INK, t)
+                mix(ACCENT, INK, t)
             } else {
                 FAINT
             },
@@ -2453,15 +3003,26 @@ impl Ui {
             action: Action::Add,
         });
     }
-    /// Left-edge indicator: short when hovered, tall for the open profile.
-    fn pill(&self, c: &Canvas, item: Area, amount: f32) {
-        let h = (item.h as f32 * 0.84 * amount).round() as i32;
-        if h >= 3 {
-            c.fill_round(
-                Area::new(-4, item.y + (item.h - h) / 2, 7, h),
-                TEXT,
-                3.5,
-            );
+    /// Marker behind a rail tile: a lighter rounded block that grows in as the item
+    /// is hovered and stays for the open one. Unread keeps its own mark on the edge,
+    /// so it never gets mixed up with the block fading in.
+    fn pill(&self, c: &Canvas, item: Area, amount: f32, unread: bool) {
+        if amount > 0.01 {
+            let grow = amount.min(1.0);
+            let pad = (5.0 * grow).round() as i32;
+            let block = Area::new(item.x - pad, item.y - pad, item.w + pad * 2, item.h + pad * 2);
+            c.fill_round(block, mix(RAIL_BG, BORDER, grow), block.h as f32 * 0.34);
+            // Le filet doré ne marque que la page ouverte : le survol s'arrête
+            // à la moitié, et ne l'allume donc pas.
+            let active = ((grow - 0.5) * 2.0).clamp(0.0, 1.0);
+            let h = (block.h as f32 * 0.52 * active).round() as i32;
+            if h > 2 {
+                c.fill_round(Area::new(-2, block.y + (block.h - h) / 2, 5, h), ACCENT, 2.5);
+            }
+        }
+        if unread {
+            let h = 8;
+            c.fill_round(Area::new(-3, item.y + (item.h - h) / 2, 6, h), ACCENT, 3.0);
         }
     }
     /// Names the hovered rail item in a bubble beside the rail.
@@ -2470,10 +3031,15 @@ impl Ui {
         if self.popup != Popup::None {
             return;
         }
-        let Some(hit) = self.hover.clone().filter(|hit| hit.area.x < self.rail) else {
+        let Some(hit) = self
+            .hover
+            .clone()
+            .filter(|hit| hit.area.x < self.rail || hit.action == Action::Manage)
+        else {
             return;
         };
         let text = match &hit.action {
+            Action::Manage => crate::lang::pick("Réglages du profil", "Profile settings").to_owned(),
             Action::Home => "Accueil".to_owned(),
             Action::Add if self.profiles.len() >= crate::profiles::LIMIT => {
                 "Limite de 30 profils atteinte".to_owned()
@@ -2485,6 +3051,27 @@ impl Ui {
             },
             _ => return,
         };
+        if hit.area.x >= self.rail {
+            // L'infobulle du kit : une pastille d'or sous la commande, texte
+            // sombre. Elle se cale dans la fenêtre si le bouton est au bord.
+            let w = c.measure(&text, 13, Weight::Semibold) + 24;
+            let x = (hit.area.x + hit.area.w / 2 - w / 2)
+                .min(self.width - w - 10)
+                .max(self.rail + 10);
+            let area = Area::new(x, hit.area.bottom() + 8, w, 28);
+            c.fill_round(area, ACCENT, 14.0);
+            c.write(
+                Area::new(area.x + 12, area.y, area.w - 20, area.h),
+                &text,
+                13,
+                0x110f09,
+                Weight::Semibold,
+                Align::Left,
+                false,
+            );
+            self.tooltip_area = Some(area);
+            return;
+        }
         let size = self.rail_icon_size();
         let center = if hit.area.h < size && hit.area.y <= self.rail_layout().2 {
             hit.area.bottom() - size / 2
@@ -2495,9 +3082,8 @@ impl Ui {
         };
         let w = (c.measure(&text, 15, Weight::Semibold) + 24).min(self.width - self.rail - 20);
         let area = Area::new(self.rail + 10, center - 18, w, 36);
-        c.vgradient(area, 0x151515, 0x0d0d0d, 8.0);
-        c.outline(area, 0x323232, 8.0);
-        c.sheen(area, 8.0);
+        c.fill_round(area, 0x1a1a1a, 11.0);
+        c.outline(area, 0x282828, 11.0);
         c.write(
             Area::new(area.x + 12, area.y, area.w - 20, area.h),
             &text,
@@ -2509,6 +3095,153 @@ impl Ui {
         );
         self.tooltip_area = Some(area);
     }
+    /// Le + de l'accueil : fermé c'est une croix nette, ouvert il pivote d'un
+    /// huitième de tour et quelques profils s'écartent autour de lui. Le
+    /// sélecteur reste le seul chemin vers les trente.
+    fn radial_shortcuts(&mut self, c: &Canvas, plus: Area, view: Area) {
+        let t = self.animate("home:radial", if self.radial { 1.0 } else { 0.0 });
+        let m = motion::sample(t, plus.w as f32, plus.h as f32, 0.0);
+        if t > 0.004 {
+            // Les profils d'abord, pour que le + reste au-dessus d'eux.
+            let mut picks: Vec<Profile> = self
+                .profiles
+                .iter()
+                .filter(|p| self.loaded.contains(&p.id))
+                .cloned()
+                .collect();
+            for profile in &self.profiles {
+                if picks.len() >= 4 {
+                    break;
+                }
+                if !picks.iter().any(|q| q.id == profile.id) {
+                    picks.push(profile.clone());
+                }
+            }
+            picks.truncate(4);
+            let side = 36;
+            for (profile, (dx, dy)) in picks.into_iter().zip(m.shortcuts) {
+                let x = plus.x + plus.w / 2 - side / 2 + dx.round() as i32;
+                let y = plus.y + plus.h / 2 - side / 2 + dy.round() as i32;
+                // Les boutons restent dans la page, jamais sous un bord.
+                let spot = Area::new(
+                    x.clamp(view.x + 4, view.right() - side - 4),
+                    y.clamp(view.y + 4, view.bottom() - side - 4),
+                    side,
+                    side,
+                );
+                let action = Action::Open(profile.id.clone());
+                let hovered = self.hovered(&action, spot);
+                c.circle(spot, if hovered { ACCENT } else { 0x292720 });
+                self.avatar(c, spot.inset(3), &profile, 0x292720);
+                c.outline(
+                    spot,
+                    mix(ACCENT_DEEP, ACCENT_LIT, if hovered { 1.0 } else { t }),
+                    spot.h as f32 / 2.0,
+                );
+                if t > 0.5 {
+                    self.hits.push(Hit { area: spot, action });
+                }
+            }
+        }
+        let hovered = self.hovered(&Action::Radial, plus);
+        c.circle(plus, if hovered || self.radial { ACCENT } else { 0x1d1b16 });
+        c.outline(plus, mix(ACCENT_DEEP, ACCENT_LIT, t), plus.h as f32 / 2.0);
+        let ink = if hovered || self.radial { 0xff110f09 } else { 0xff000000 | ACCENT };
+        let turn = (45.0 * t).to_radians();
+        let (cx, cy) = (
+            plus.x as f32 + plus.w as f32 / 2.0,
+            plus.y as f32 + plus.h as f32 / 2.0,
+        );
+        for extra in [0.0, std::f32::consts::FRAC_PI_2] {
+            let (sin, cos) = (turn + extra).sin_cos();
+            let (half, thick) = (9.0, 1.2);
+            c.polygon(
+                &[
+                    (cx - half * cos + thick * sin, cy - half * sin - thick * cos),
+                    (cx + half * cos + thick * sin, cy + half * sin - thick * cos),
+                    (cx + half * cos - thick * sin, cy + half * sin + thick * cos),
+                    (cx - half * cos - thick * sin, cy - half * sin + thick * cos),
+                ],
+                ink,
+            );
+        }
+        self.hits.push(Hit {
+            area: plus,
+            action: Action::Radial,
+        });
+    }
+    /// Les trois traits de la fenêtre étroite, qui se croisent quand le menu
+    /// est ouvert : le trait du milieu s'efface pendant que les deux autres
+    /// pivotent et se rejoignent.
+    fn burger_button(&mut self, c: &Canvas, area: Area) {
+        let open = self.popup == Popup::Menu;
+        let hovered = self.hovered(&Action::Menu, area);
+        let t = self.animate("header:menu", if open { 1.0 } else { 0.0 });
+        if open || hovered {
+            c.fill_round(area, 0x232323, RADIUS);
+        }
+        let ink = mix(0xa6a6a6, ACCENT, t.max(if hovered { 0.5 } else { 0.0 }));
+        let m = motion::sample(t, area.w as f32, area.h as f32, 0.0);
+        let turn = m.menu_deg.to_radians();
+        let (cx, cy) = (
+            area.x as f32 + area.w as f32 / 2.0,
+            area.y as f32 + area.h as f32 / 2.0,
+        );
+        let half = 9.0;
+        let bar = |c: &Canvas, dy: f32, angle: f32, color: u32| {
+            let (sin, cos) = angle.sin_cos();
+            let (bx, by) = (cx, cy + dy);
+            let thick = 1.1;
+            c.polygon(
+                &[
+                    (bx - half * cos + thick * sin, by - half * sin - thick * cos),
+                    (bx + half * cos + thick * sin, by + half * sin - thick * cos),
+                    (bx + half * cos - thick * sin, by + half * sin + thick * cos),
+                    (bx - half * cos - thick * sin, by - half * sin + thick * cos),
+                ],
+                color,
+            );
+        };
+        let solid = 0xff000000 | ink;
+        bar(c, -6.0 + m.menu_shift * 0.667, turn, solid);
+        bar(c, 6.0 - m.menu_shift * 0.667, -turn, solid);
+        let fade = (255.0 * m.middle_alpha) as u32;
+        if fade > 0 {
+            bar(c, 0.0, 0.0, (fade << 24) | ink);
+        }
+        self.hits.push(Hit {
+            area,
+            action: Action::Menu,
+        });
+    }
+    /// La commande de réglages du kit : trois traits et leurs curseurs, qui
+    /// glissent d'un bord à l'autre au survol. Elle ouvre le menu du profil.
+    fn settings_button(&mut self, c: &Canvas, area: Area) {
+        let open = self.popup == Popup::Manage;
+        let hovered = self.hovered(&Action::Manage, area);
+        let t = self.animate("header:settings", if open || hovered { 1.0 } else { 0.0 });
+        if t > 0.01 {
+            c.fill_round(area, mix(BG, 0x232323, t), RADIUS);
+        }
+        let ink = mix(0xa6a6a6, ACCENT, t);
+        let scale = area.w as f32 / 46.0;
+        let line_w = (34.0 * scale).round().max(12.0) as i32;
+        let x0 = area.x + (area.w - line_w) / 2;
+        let gap = (9.0 * scale).round().max(4.0) as i32;
+        let dot = (7.0 * scale).round().max(3.0) as i32;
+        let motion = motion::sample(t, area.w as f32, area.h as f32, 0.0);
+        for (i, slide) in motion.sliders_x.iter().enumerate() {
+            let ly = area.y + area.h / 2 - gap + gap * i as i32;
+            c.fill_round(Area::new(x0, ly, line_w, 2), ink, 1.0);
+            let cx = x0 + ((slide / 34.0) * line_w as f32).round() as i32 - dot / 2;
+            let cx = cx.clamp(x0 - dot / 2, x0 + line_w - dot / 2);
+            c.fill_round(Area::new(cx, ly - dot / 2 + 1, dot, dot), ink, dot as f32 / 2.0);
+        }
+        self.hits.push(Hit {
+            area,
+            action: Action::Manage,
+        });
+    }
     fn header(&mut self, c: &Canvas) {
         let bar = Area::new(self.rail, 0, self.width - self.rail, HEADER_HEIGHT);
         c.fill(bar, BG);
@@ -2516,15 +3249,26 @@ impl Ui {
         let small = self.compact();
         let y = (HEADER_HEIGHT - 32) / 2;
         let mut right = self.width - 12;
+        let mut find = None;
         if small {
-            self.icon_button(
-                c,
-                Area::new(right - 32, y, 32, 32),
-                Icon::Switch,
-                Action::Picker,
-                self.popup == Popup::Picker,
-            );
-            right -= 38;
+            // La loupe du kit : au repos une pastille, puis elle s'étend vers
+            // la gauche et montre ce qu'elle cherche. Le raccourci, les flèches
+            // et Échap ne changent pas : seule la forme bouge.
+            let open = self.popup == Popup::Picker;
+            let probe = Area::new(right - 46, y, 46, 32);
+            let on = open || self.hovered(&Action::Picker, probe);
+            let t = self.animate("header:find", if on { 1.0 } else { 0.0 });
+            let room = ((right - self.rail - 150) as f32).max(46.0);
+            let w = motion::sample(t, 46.0, 32.0, room).search_width.round() as i32;
+            let field = Area::new(right - w, y, w, 32);
+            self.hits.push(Hit {
+                area: field,
+                action: Action::Picker,
+            });
+            // Elle se dessine en dernier, par-dessus le titre : sinon le titre
+            // se redisposerait à chaque survol, et sauterait.
+            find = Some((field, t));
+            right -= 52;
         } else {
             // A quick-switcher field in the spirit of Discord's search box.
             let w = ((self.width - self.rail) / 4).clamp(210, 280);
@@ -2541,7 +3285,7 @@ impl Ui {
                 Icon::Search,
                 if hovered { SOFT } else { MUTED },
             );
-            let keys = "Ctrl+Maj+K";
+            let keys = crate::lang::pick("Ctrl+Maj+K", "Ctrl+Shift+K");
             let keys_w = c.measure(keys, 11, Weight::Semibold) + 10;
             let show_keys = field.w >= 240;
             c.text(
@@ -2571,13 +3315,7 @@ impl Ui {
         if self.active.is_some() {
             c.fill(Area::new(right, 14, 1, HEADER_HEIGHT - 28), 0x2a2a2a);
             right -= 8;
-            self.icon_button(
-                c,
-                Area::new(right - 32, y, 32, 32),
-                Icon::Gear,
-                Action::Manage,
-                self.popup == Popup::Manage,
-            );
+            self.settings_button(c, Area::new(right - 32, y, 32, 32));
             right -= 36;
             self.icon_button(
                 c,
@@ -2592,6 +3330,10 @@ impl Ui {
             right = self.update_button(c, right, &version, &status);
         }
         let mut x = self.rail + 16;
+        if small {
+            self.burger_button(c, Area::new(self.rail + 8, y, 32, 32));
+            x = self.rail + 48;
+        }
         let limit = right - 8;
         if let Some(profile) = self.current().cloned() {
             self.avatar(c, Area::new(x, (HEADER_HEIGHT - 26) / 2, 26, 26), &profile, BG);
@@ -2610,8 +3352,8 @@ impl Ui {
             x += title_w + 10;
             if self.capturing && x + 80 < limit {
                 let chip = Area::new(x, (HEADER_HEIGHT - 20) / 2, 74, 20);
-                c.fill_round(chip, TEXT, 5.0);
-                c.text(chip, "EN DIRECT", 10, INK, true, true);
+                c.fill_round(chip, ACCENT, 10.0);
+                c.text(chip, "EN DIRECT", 10, ACCENT_INK, true, true);
                 x += 84;
             }
             let alias = profile
@@ -2619,7 +3361,7 @@ impl Ui {
                 .as_ref()
                 .is_some_and(|u| !u.eq_ignore_ascii_case(&profile.name));
             if alias && x + 40 < limit {
-                c.fill(Area::new(x, 16, 1, HEADER_HEIGHT - 32), 0x333333);
+                c.fill(Area::new(x, 16, 1, HEADER_HEIGHT - 32), 0x2a2a2a);
                 c.text(
                     Area::new(x + 11, 0, limit - x - 11, HEADER_HEIGHT),
                     &profile.name,
@@ -2632,10 +3374,34 @@ impl Ui {
         } else {
             c.title(
                 Area::new(x, 0, limit - x, HEADER_HEIGHT),
-                "Accueil",
-                16,
-                TEXT,
+                "Allcords",
+                18,
+                ACCENT,
             );
+        }
+        if let Some((field, t)) = find {
+            c.fill(Area::new(field.x - 10, 0, field.w + 10, HEADER_HEIGHT - 1), BG);
+            c.round(
+                field,
+                mix(0x0b0b0b, 0x080808, t),
+                mix(0x232323, ACCENT_DEEP, t),
+                16,
+            );
+            c.icon(
+                Area::new(field.x + 9, field.y + 8, 16, 16),
+                Icon::Search,
+                mix(MUTED, ACCENT, t),
+            );
+            if field.w > 118 {
+                c.text(
+                    Area::new(field.x + 32, field.y, field.w - 40, field.h),
+                    "Changer de compte",
+                    13,
+                    mix(MUTED, SOFT, t),
+                    false,
+                    false,
+                );
+            }
         }
     }
     fn search(&mut self, c: &Canvas, area: Area, text: &str, placeholder: &str, icon: bool) {
@@ -2643,15 +3409,15 @@ impl Ui {
         let hovered = self.hovered(&Action::Search, area);
         c.round(
             area,
-            0x0b0b0b,
+            0x121212,
             if focused {
-                0x6a6a6a
+                ACCENT
             } else if hovered {
-                0x3a3a3a
+                0x323232
             } else {
-                0x262626
+                0x222222
             },
-            8,
+            RADIUS as i32,
         );
         let mut left = area.x + 12;
         if icon {
@@ -2659,7 +3425,7 @@ impl Ui {
             c.icon(
                 Area::new(left, area.y + (area.h - side) / 2, side, side),
                 Icon::Search,
-                if focused { SOFT } else { FAINT },
+                if focused { ACCENT } else { FAINT },
             );
             left += side + 9;
         }
@@ -2747,9 +3513,9 @@ impl Ui {
                 &format!("pick:{}", profile.id),
                 if selected { 2.0 } else if hovered { 1.0 } else { 0.0 },
             );
-            let background = if t <= 1.0 { mix(SURFACE, 0x222222, t) } else { mix(0x222222, 0x2a2a2a, t - 1.0) };
+            let background = if t <= 1.0 { mix(SURFACE, 0x222222, t) } else { mix(0x222222, 0x342c1c, t - 1.0) };
             if t > 0.01 {
-                c.fill_round(row, background, 7.0);
+                c.fill_round(row, background, 10.0);
             }
             self.avatar(
                 c,
@@ -2794,8 +3560,8 @@ impl Ui {
             }
             if selected {
                 let chip = Area::new(row.right() - 66, row.y + (row.h - 22) / 2, 56, 22);
-                c.round(chip, 0x1a1a1a, 0x3a3a3a, 5);
-                c.text(chip, "Entrée", 11, SOFT, true, true);
+                c.round(chip, ACCENT, ACCENT, 6);
+                c.text(chip, "Entrée", 11, INK, true, true);
             }
             self.hits.push(Hit {
                 area: visible,
@@ -2895,9 +3661,9 @@ impl Ui {
             let (px, py) = (x + bx * fw, y + by * fh);
             let color = BULBS[(n + (t * 1.2) as usize) % 4];
             let glow = 0.55 + 0.45 * (t * 3.0 + n as f32 * 0.9).sin();
-            bulbs.push((px, py, 7.0 * size * (0.8 + 0.4 * glow), (((0x50 as f32) * glow) as u32) << 24 | color));
+            bulbs.push((px, py, 7.0 * size * (0.8 + 0.4 * glow), ((((0x50 as f32) * glow) as u32).max(1)) << 24 | color));
             bulbs.push((px, py, 2.6 * size, mix(0x303030, color, 0.5 + 0.5 * glow) | 0xff000000));
-            bulbs.push((px - 0.6 * size, py - 0.8 * size, 1.0 * size, (((0xc0 as f32) * glow) as u32) << 24 | 0xffffff));
+            bulbs.push((px - 0.6 * size, py - 0.8 * size, 1.0 * size, ((((0xc0 as f32) * glow) as u32).max(1)) << 24 | 0xffffff));
         }
         c.dots(&bulbs);
         let mut glints = Vec::with_capacity(crate::christmas_lights::LIGHTS.len() * 2);
@@ -2906,12 +3672,12 @@ impl Ui {
             // Each bauble catches the light at its own pace.
             let glow = (0.5 + 0.5 * (t * (1.4 + noise(n as i32, 9) * 1.8) + n as f32 * 2.1).sin()).powf(3.0);
             if glow > 0.02 {
-                glints.push((px, py, 2.0 + 3.0 * glow, (((0x60 as f32) * glow) as u32) << 24 | 0xffffff));
-                glints.push((px, py, 1.2, (((0xf0 as f32) * glow) as u32) << 24 | 0xffffff));
+                glints.push((px, py, 2.0 + 3.0 * glow, ((((0x60 as f32) * glow) as u32).max(1)) << 24 | 0xffffff));
+                glints.push((px, py, 1.2, ((((0xf0 as f32) * glow) as u32).max(1)) << 24 | 0xffffff));
             }
             if glow > 0.55 {
                 let ray = 3.0 + 6.0 * glow;
-                let a = (((0xe0 as f32) * glow) as u32) << 24 | 0xffffff;
+                let a = ((((0xe0 as f32) * glow) as u32).max(1)) << 24 | 0xffffff;
                 c.polygon(&[(px - ray, py), (px, py - 0.6), (px + ray, py), (px, py + 0.6)], a);
                 c.polygon(&[(px, py - ray), (px + 0.6, py), (px, py + ray), (px - 0.6, py)], a);
             }
@@ -2958,6 +3724,35 @@ impl Ui {
     /// Christmas over the window, drawn on top of the cached scene every frame: on the
     /// home page the floating logo, the tree and snow everywhere; over Discord, snow on
     /// the rail and the header (Discord's own page has its own snow).
+    /// La scène Golden Koi du site, en fond de l'accueil : l'eau, les poussières
+    /// en suspension, le halo chaud, puis les deux carpes. Tout vient de
+    /// `main.py` ; sans l'eau et le halo la robe dorée tourne au gris.
+    fn draw_koi(&self, c: &Canvas, view: Area, t: f32) {
+        // L'anneau doit tenir en entier dans la page, sinon on ne voit qu'une
+        // tranche de poisson au lieu d'une carpe qui tourne.
+        let radius = view.w.min(view.h) as f32 * 0.345;
+        if radius < 60.0 {
+            return;
+        }
+        let scale = radius / 286.0;
+        let cx = view.x as f32 + view.w as f32 / 2.0;
+        let cy = view.y as f32 + view.h as f32 * 0.50;
+        let place = |p: (f32, f32)| (cx + p.0 * scale, cy + p.1 * scale);
+        // L'eau d'abord : elle remplace le fond de la page sous l'accueil.
+
+        let mut grains: Vec<(f32, f32, f32, u32)> = Vec::with_capacity(5120);
+
+        koi::drift(&mut grains, view, t, scale);
+        let spines = [koi::Spine::new(0, t), koi::Spine::new(1, t)];
+        for spine in &spines {
+            spine.glow(&mut grains, place, scale);
+        }
+        for spine in &spines {
+            spine.wake(&mut grains, place, scale, 0xff);
+            spine.stipple(&mut grains, place, scale, 0xff);
+        }
+        c.dots(&grains);
+    }
     fn festive_overlay(&self, c: &Canvas) {
         let t = festive_time(self.festive_clock);
         // An open window stays clear: the snow and the tree go around it.
@@ -2972,15 +3767,29 @@ impl Ui {
             perf::section(n, mark.elapsed());
             mark = std::time::Instant::now();
         };
+        // Elles continuent de nager quand une fenêtre est ouverte : le
+        // découpage ci-dessus retire déjà le dialogue, et clip() intersecte,
+        // donc rien ne passe par-dessus lui.
+        if let Some(art) = self.koi_area {
+            let saved = c.clip(art.intersection(Area::new(art.x, HEADER_HEIGHT, art.w, self.height - HEADER_HEIGHT)));
+            self.draw_koi(c, art, t);
+            c.restore(saved);
+        }
         if self.page == Page::Home {
             self.draw_festive_logo(c, t);
+        }
+        if !self.festive {
+            return;
+        }
+        if self.page == Page::Home {
             lap(0);
             let view = Area::new(self.rail, HEADER_HEIGHT, self.width - self.rail, self.height - HEADER_HEIGHT);
-            let th = ((view.h as f32 * 0.36).min(260.0)) as i32;
+            // Keep seasonal artwork clear of interactive tiles.
+            let th = 132;
             let tw = th * 300 / 420;
-            if th >= 110 && view.w >= 700 {
+            if view.w >= 1410 {
                 let saved = c.clip(view);
-                let x = (view.right() - tw - 28) as f32;
+                let x = (view.right() - tw - 16) as f32;
                 let ground = view.bottom() as f32 - 18.0;
                 Self::snow_bank(c, x - 70.0, x + tw as f32 * 0.2, view.right() as f32, view.bottom() as f32, ground);
                 lap(1);
@@ -3010,32 +3819,21 @@ impl Ui {
         let first_hit = self.hits.len();
         let saved = c.clip(view);
         let shown = self.smooth("scroll:home", self.home_scroll);
-        let top = view.y + pad - shown;
+        let top = view.y + 12 - shown;
         let mut y = top;
-        let h0 = std::time::Instant::now();
-
-        // Welcome banner.
-        let narrow = inner_w < 560;
-        let hero = Area::new(left, y, inner_w, if narrow { 182 } else { 202 });
-        c.shadow(hero, 18.0, 1.0);
-        c.vgradient(hero, 0x2a2a2a, 0x131313, 18.0);
-        c.outline(hero, 0x343434, 18.0);
-        c.sheen(hero, 18.0);
-        let mut art = if inner_w >= 620 { hero.h - 44 } else { 0 };
-        #[allow(unused_assignments)]
-        if self.festive {
-            art = self.festive_logo(hero, art, view);
-        } else if art > 0
-            && let Some(logo) = &self.logo
-        {
-            let logo_area = Area::new(hero.right() - art - 28, hero.y + 22, art, art);
-            c.image(logo_area, logo, 22.0);
-            c.outline(logo_area, 0x333333, 22.0);
+        let narrow = inner_w < 640;
+        let hero = Area::new(left, y, inner_w, if narrow { 176 } else { 236 });
+        let tx = hero.x;
+        let tw = if narrow { inner_w } else { 412 };
+        if !narrow && hero.bottom() > view.y {
+            let art = Area::new(tx + tw, hero.y, inner_w - tw, hero.h);
+            self.koi_area = Some(art);
+            // Le logo flotte au centre du médaillon, Noël ou pas.
+            let center = Area::new(art.x + art.w / 2 - 22, art.y + art.h / 2 - 44, 72, 88);
+            self.festive_logo(center, 44, view);
         }
-        let tx = hero.x + if narrow { 20 } else { 30 };
-        let tw = hero.right() - tx - art - if art > 0 { 48 } else { 20 };
         // Language switch: FR | EN.
-        let switch = Area::new(tx + tw - 84, hero.y + 16, 84, 28);
+        let switch = Area::new(tx + tw - 84, hero.y + 6, 84, 28);
         c.round(switch, 0x161616, 0x3a3a3a, 14);
         let english = crate::lang::english();
         for (index, (code, choice)) in [("FR", false), ("EN", true)].into_iter().enumerate() {
@@ -3043,7 +3841,7 @@ impl Ui {
             let action = Action::Language(choice);
             let hovered = self.hovered(&action, half);
             if choice == english {
-                c.fill_round(half, TEXT, 11.0);
+                c.fill_round(half, ACCENT, 11.0);
             } else if hovered {
                 c.fill_round(half, 0x2c2c2c, 11.0);
             }
@@ -3067,37 +3865,27 @@ impl Ui {
             c.fill_round(Area::new(pill.x + 12, pill.y + 12, 5, 5), TEXT, 2.5);
         }
         self.hits.push(Hit { area: pill, action: Action::Proxy });
-        c.text(
-            Area::new(tx, hero.y + 22, (tw - 200).max(80), 18),
-            if self.festive {
-                crate::lang::pick("ALLCORDS  ·  JOYEUX NOËL", "ALLCORDS  ·  MERRY CHRISTMAS")
-            } else if narrow {
-                "ALLCORDS"
-            } else {
-                "ALLCORDS  ·  GESTIONNAIRE MULTI-COMPTES"
-            },
-            11,
-            MUTED,
-            true,
-            false,
+        let count = self.profiles.len();
+        let loaded = self.profiles.iter().filter(|p| self.loaded.contains(&p.id)).count();
+        let summary = crate::lang::pick(
+            format!("{count} / {} profils   ·   {loaded} en mémoire", crate::profiles::LIMIT),
+            format!("{count} / {} profiles   ·   {loaded} loaded", crate::profiles::LIMIT),
         );
-        c.title(
-            Area::new(tx, hero.y + 42, tw, 42),
-            "Vos comptes Discord",
-            if narrow { 24 } else { 30 },
-            TEXT,
-        );
-        c.text(
-            Area::new(tx, hero.y + 86, tw, 22),
-            "Toutes vos sessions au même endroit. Changez de compte en un clic.",
-            14,
-            SOFT,
-            false,
-            false,
-        );
+        c.text(Area::new(tx, hero.y + 6, tw - 184, 28), &summary, 13, SOFT, true, false);
+        let head = crate::lang::pick("Vos comptes", "Your Discord");
+        let tail = crate::lang::pick("Discord", "accounts");
+        if narrow {
+            let head_w = c.measure(head, 28, Weight::Bold) + 6;
+            c.title(Area::new(tx, hero.y + 42, head_w, 46), head, 28, TEXT);
+            c.title(Area::new(tx + head_w, hero.y + 42, tw - head_w, 46), tail, 28, ACCENT);
+        } else {
+            c.title(Area::new(tx, hero.y + 34, tw, 56), head, 44, TEXT);
+            c.title(Area::new(tx, hero.y + 79, tw, 76), tail, 64, ACCENT);
+        }
+        let under = hero.bottom() - 52;
         // Credits for the extension engine (GPL-3.0): each name opens its project page.
-        if !narrow {
-            let line = Area::new(tx, hero.y + 114, tw, 18);
+        if inner_w >= 394 {
+            let line = Area::new(tx, under + 20, tw, 20);
             let prefix = crate::lang::tr("Extensions basées sur");
             let mut x = line.x;
             let width = c.measure(&prefix, 12, Weight::Regular);
@@ -3121,7 +3909,7 @@ impl Ui {
             }
         }
         let empty = self.profiles.is_empty();
-        let by = hero.bottom() - 58;
+        let by = hero.bottom() - 78;
         let first_w = if narrow { (tw - 8) / 2 } else { 196 };
         self.styled_button(
             c,
@@ -3138,134 +3926,74 @@ impl Ui {
             Style::Primary,
         );
         if !empty {
+            let second_w = if narrow { first_w } else { 136 };
             self.styled_button(
                 c,
-                Area::new(tx + first_w + 8, by, if narrow { first_w } else { 176 }, 38),
+                Area::new(tx + first_w + 8, by, second_w, 38),
                 Some(Icon::Plus),
                 if narrow { "Ajouter" } else { "Ajouter un profil" },
                 Action::Add,
                 Style::OnLight,
             );
-        }
-        y = hero.bottom() + 16;
-        let h1 = std::time::Instant::now();
-
-        // Overview cards.
-        let count = self.profiles.len();
-        let loaded = self
-            .profiles
-            .iter()
-            .filter(|p| self.loaded.contains(&p.id))
-            .count();
-        let columns = if inner_w >= 720 {
-            3
-        } else if inner_w >= 460 {
-            2
-        } else {
-            1
-        };
-        let gap = 12;
-        let card_w = (inner_w - (columns - 1) * gap) / columns;
-        let card_h = 82;
-        let cards: [(Icon, &str, String); 3] = [
-            (
-                Icon::Window,
-                "Profils enregistrés",
-                format!("{count} / {}", crate::profiles::LIMIT),
-            ),
-            (
-                Icon::Monitor,
-                "Sessions en mémoire",
-                crate::lang::pick(
-                    format!("{loaded} ouverte{}", if loaded > 1 { "s" } else { "" }),
-                    format!("{loaded} open"),
-                ),
-            ),
-            (Icon::Switch, "Changement rapide", String::new()),
-        ];
-        let row = Area::new(left, y, inner_w, card_h);
-        let key = hash_of(&("overview", inner_w, count, loaded, crate::lang::english()));
-        c.cached(key, row, 14, |c| {
-        for (index, (icon, caption, value)) in cards.iter().take(columns as usize).enumerate() {
-            let card = Area::new(left + index as i32 * (card_w + gap), y, card_w, card_h);
-            c.shadow(card, 14.0, 0.8);
-            c.vgradient(card, 0x1e1e1e, 0x161616, 14.0);
-            c.outline(card, BORDER, 14.0);
-            c.sheen(card, 14.0);
-            let badge = Area::new(card.x + 16, card.y + (card_h - 40) / 2, 40, 40);
-            c.vgradient(badge, 0x2c2c2c, 0x202020, 11.0);
-            c.outline(badge, 0x383838, 11.0);
-            c.icon(badge, *icon, SOFT);
-            let tx = badge.right() + 14;
-            let tw = card.right() - tx - 14;
-            c.text(Area::new(tx, card.y + 16, tw, 20), caption, 13, MUTED, false, false);
-            if index == 2 {
-                let mut kx = tx;
-                for key in ["Ctrl", "Maj", "K"] {
-                    let kw = c.measure(key, 12, Weight::Semibold) + 14;
-                    if kx + kw > card.right() - 12 {
-                        break;
-                    }
-                    let chip = Area::new(kx, card.y + 42, kw, 24);
-                    c.round(chip, 0x262626, 0x363636, 6);
-                    c.text(chip, key, 12, TEXT, true, true);
-                    kx += kw + 6;
-                }
-            } else {
-                c.write(
-                    Area::new(tx, card.y + 38, tw, 28),
-                    value,
-                    19,
-                    TEXT,
-                    Weight::Semibold,
-                    Align::Left,
-                    false,
+            if !narrow {
+                self.radial_shortcuts(
+                    c,
+                    Area::new(tx + first_w + second_w + 18, by - 3, 44, 44),
+                    view,
                 );
             }
-            if index == 0 {
-                let track = Area::new(tx, card.bottom() - 14, tw, 4);
-                c.fill_round(track, 0x2a2a2a, 2.0);
-                let ratio = count as f32 / crate::profiles::LIMIT as f32;
-                let filled = (track.w as f32 * ratio.min(1.0)).round() as i32;
-                if filled > 0 {
-                    c.fill_round(Area::new(track.x, track.y, filled.max(4), 4), TEXT, 2.0);
-                }
-            }
         }
-        });
-        y += card_h + 30;
-
-        let h2 = std::time::Instant::now();
-        // Guide: how to switch on stereo audio and the Allcords extensions.
-        y = self.home_guide(c, left, y, inner_w);
+        y = hero.bottom() + 14;
+        if !empty {
+            y = self.home_directory(c, view, left, y, inner_w);
+        }
+        y += 24;
         y = self.home_sponsor(c, left, y, inner_w);
-        let h3 = std::time::Instant::now();
+        y = self.home_guide(c, left, y, inner_w);
+        y += pad;
+        c.restore(saved);
+        for hit in &mut self.hits[first_hit..] {
+            hit.area = hit.area.intersection(view);
+        }
+        self.hits.retain(|hit| hit.area.w > 0 && hit.area.h > 0);
+        let content = y - top;
+        let max = (content - view.h).max(0);
+        if self.home_scroll > max {
+            self.home_scroll = max;
+            self.animating = true;
+        }
+        self.scrollbar(c, view, content, shown.min(max), view.right() - 7);
+    }
 
-        // Directory: search + grouped profile cards.
+    fn home_directory(&mut self, c: &Canvas, view: Area, left: i32, mut y: i32, inner_w: i32) -> i32 {
+        let count = self.profiles.len();
+        let loaded = self.profiles.iter().filter(|p| self.loaded.contains(&p.id)).count();
         let query = self.home_query.clone();
-        let profiles = self.sorted(&query);
-        c.title(
-            Area::new(left, y, inner_w / 2, 34),
-            "Tous les profils",
-            18,
-            TEXT,
-        );
-        let title_w = c.measure("Tous les profils", 18, Weight::Bold);
-        let badge_text = profiles.len().to_string();
-        let badge = Area::new(
-            left + title_w + 8,
-            y + 7,
-            c.measure(&badge_text, 12, Weight::Semibold) + 14,
-            20,
-        );
-        c.fill_round(badge, 0x262626, 10.0);
-        c.text(badge, &badge_text, 12, SOFT, true, true);
-        let search_w = if inner_w < 520 {
+        let profiles = self.directory();
+        let unread = self.profiles.iter().filter(|p| self.unread.contains_key(&p.id)).count();
+        let mut x = left;
+        for (filter, name, total) in [
+            (DirectoryFilter::All, crate::lang::pick("Tous", "All"), count),
+            (DirectoryFilter::Loaded, crate::lang::pick("Ouverts", "Open"), loaded),
+            (DirectoryFilter::Unread, crate::lang::pick("Non lus", "Unread"), unread),
+        ] {
+            let caption = format!("{name}  {total}");
+            let w = c.measure(&caption, 13, Weight::Semibold) + 26;
+            let area = Area::new(x, y, w, 34);
+            let active = self.filter == filter;
+            let action = Action::Filter(filter);
+            let hover = self.hovered(&action, area);
+            c.fill_round(area, if active { ACCENT } else if hover { RAISED } else { SURFACE }, 8.0);
+            c.text(area, &caption, 13, if active { INK } else { TEXT }, true, true);
+            self.hits.push(Hit { area, action });
+            x += w + 8;
+        }
+        let search_w = if inner_w < 600 {
             inner_w
         } else {
             (inner_w / 3).clamp(240, 320)
         };
-        if inner_w < 520 {
+        if inner_w < 600 {
             y += 42;
         }
         self.search(
@@ -3276,27 +4004,12 @@ impl Ui {
             true,
         );
         y += 50;
-        let columns = ((inner_w + 12) / (240 + 12)).clamp(1, 5);
-        let gap = 10;
+        let gap = 18;
+        let columns = ((inner_w + gap) / 176).clamp(2, 6);
         let card_w = (inner_w - (columns - 1) * gap) / columns;
-        let card_h = 66;
-        let mut previous = usize::MAX;
+        let card_h = card_w + 54;
         let mut col = 0;
         for profile in &profiles {
-            let group = category(profile);
-            if group != previous {
-                if col > 0 {
-                    y += card_h + gap;
-                    col = 0;
-                }
-                if previous != usize::MAX {
-                    y += 10;
-                }
-                let count = profiles.iter().filter(|p| category(p) == group).count();
-                self.group_label(c, Area::new(left + 2, y, inner_w, 22), group, count);
-                y += 30;
-                previous = group;
-            }
             let card = Area::new(left + col * (card_w + gap), y, card_w, card_h);
             col += 1;
             if col == columns {
@@ -3308,41 +4021,93 @@ impl Ui {
                 continue;
             }
             let action = Action::Open(profile.id.clone());
-            let hovered = self.hovered(&action, visible);
+            let dots_area = Area::new(card.x + card.w - 38, card.y + 10, 28, 28);
+            let dots_action = Action::CardMenu(profile.id.clone());
+            // Les points font partie de la carte : sans eux ici, la carte se
+            // croyait quittée, les points s'éteignaient, et ça clignotait.
+            let hovered = self.hovered(&action, visible) || self.hovered(&dots_action, dots_area);
             let t = self.animate(
                 &format!("card:{}", profile.id),
                 if hovered { 1.0 } else { 0.0 },
             );
             let detail = self.card_detail(profile);
+            // Les trois points de la carte : ils ouvrent les options de CE
+            // profil, et tournent d'un quart de tour quand le menu est ouvert.
+            let dots_on = self.hovered(&dots_action, dots_area)
+                || (self.popup == Popup::Card
+                    && self.menu_profile.as_deref() == Some(profile.id.as_str()));
+            let spin = self.animate(
+                &format!("dots:{}", profile.id),
+                if dots_on { 1.0 } else { 0.0 },
+            );
             let draw = |c: &Canvas| {
-            let top = mix(0x1e1e1e, 0x2b2b2b, t);
-            let background = mix(0x161616, 0x202020, t);
-            c.shadow(card, 14.0, 0.45 + 0.55 * t);
-            c.vgradient(card, top, background, 14.0);
-            c.outline(card, mix(BORDER, 0x484848, t), 14.0);
-            c.sheen(card, 14.0);
-            let av = Area::new(card.x + 13, card.y + (card_h - 40) / 2, 40, 40);
-            self.avatar(c, av, profile, background);
-            c.outline(av, mix(0x2e2e2e, 0x505050, t), 20.0);
-            let tx = card.x + 66;
-            let tw = card.right() - tx - 12;
-            c.write(
-                Area::new(tx, card.y + 12, tw, 22),
-                &label(profile),
-                15,
-                TEXT,
-                Weight::Semibold,
-                Align::Left,
-                false,
-            );
-            c.text(
-                Area::new(tx, card.y + 35, tw, 20),
-                &detail,
-                13,
-                MUTED,
-                false,
-                false,
-            );
+                let cover = Area::new(card.x, card.y, card.w, card.w);
+                let radius = 14.0;
+                if let Some(pic) = profile.avatar.as_ref().and_then(|url| self.pictures.get(url)) {
+                    c.image(cover, pic, radius);
+                } else {
+                    // A distinct, stable cover for accounts without an avatar.
+                    let seed = hash_of(&profile.id);
+                    let base = [0x362b18, 0x242323, 0x29251e, 0x1b1b1b][seed as usize % 4];
+                    c.fill_round(cover, base, radius);
+                    let offset = (seed % 35) as i32;
+                    for i in 0..10 {
+                        let inset = 9 + i * (cover.w / 32);
+                        c.arc(cover.inset(inset), (offset + i * 7) as f32, 245.0,
+                            mix(base, ACCENT, 0.07 + 0.012 * i as f32), 1.0);
+                    }
+                    c.write(cover, &Self::initial(profile), card.w / 3, ACCENT_LIT,
+                        Weight::Bold, Align::Center, false);
+                }
+                c.outline(cover, mix(0x343434, ACCENT, t), radius);
+                if t > 0.01 {
+                    let side = 34;
+                    let open = Area::new(cover.right() - 44, cover.bottom() - 44, side, side);
+                    // Deux anneaux s'écartent du bouton, comme la commande
+                    // Lecture du kit : ils disent qu'on peut appuyer.
+                    let halo = motion::sample(t, side as f32, side as f32, 0.0).halo_scale;
+                    for (gap, alpha) in [(9.0_f32, 0x44_u32), (16.0, 0x1a)] {
+                        let grow = gap + (halo - 1.0) * side as f32 * 0.5;
+                        let ring = open.inset(-(grow.round() as i32));
+                        let fade = (alpha as f32 * t) as u32;
+                        if fade > 0 {
+                            c.outline(ring, (fade << 24) | ACCENT, ring.h as f32 / 2.0);
+                        }
+                    }
+                    c.circle(open, ACCENT);
+                    c.icon(open, Icon::Switch, INK);
+                    // La ligne de points bascule de l'horizontale à la
+                    // verticale : le quart de tour du kit.
+                    let turn = motion::sample(spin, 28.0, 28.0, 0.0).dots_deg.to_radians();
+                    let (cx, cy) = (
+                        dots_area.x as f32 + 14.0,
+                        dots_area.y as f32 + 14.0,
+                    );
+                    let veil = (0x7a as f32 * t * (0.45 + 0.55 * spin)) as u32;
+                    if veil > 0 {
+                        c.fill_round(dots_area, (veil << 24) | 0x000000, 14.0);
+                    }
+                    let ink = ((0xff * (t > 0.0) as u32) << 24) | mix(0xd4d4d4, ACCENT, spin);
+                    for step in -1..=1 {
+                        let reach = step as f32 * 7.0;
+                        c.dot(
+                            cx + reach * turn.cos(),
+                            cy + reach * turn.sin(),
+                            2.3,
+                            ink,
+                        );
+                    }
+                }
+                let loaded = self.loaded.contains(&profile.id);
+                let indent = if loaded { 15 } else { 0 };
+                if loaded {
+                    c.circle(Area::new(card.x, cover.bottom() + 16, 8, 8), ACCENT);
+                }
+                c.text(Area::new(card.x + indent, cover.bottom() + 8, card.w - indent, 23),
+                    &label(profile), 16, mix(TEXT, ACCENT_LIT, t), true, false);
+                let ink = if self.unread.contains_key(&profile.id) { ACCENT } else { MUTED };
+                c.text(Area::new(card.x, cover.bottom() + 31, card.w, 20),
+                    &detail, 13, ink, false, false);
             };
             if t <= 0.001 {
                 let picture = profile.avatar.as_ref().is_some_and(|url| self.pictures.contains_key(url));
@@ -3366,67 +4131,50 @@ impl Ui {
                 area: visible,
                 action,
             });
+            if t > 0.01 && dots_area.intersection(view).h > 0 {
+                self.hits.push(Hit {
+                    area: dots_area,
+                    action: dots_action,
+                });
+            }
         }
         if col > 0 {
             y += card_h + gap;
         }
         if profiles.is_empty() {
-            let message = if self.profiles.is_empty() {
-                "Aucun profil pour le moment. Ajoutez votre premier compte Discord."
-            } else {
+            let message = if !query.is_empty() {
                 "Aucun profil ne correspond à cette recherche."
+            } else if self.filter == DirectoryFilter::Unread {
+                crate::lang::pick("Aucun message non lu.", "No unread messages.")
+            } else {
+                crate::lang::pick("Aucune session ouverte.", "No open sessions.")
             };
-            let empty = Area::new(left, y, inner_w, 120);
-            c.round(empty, 0x151515, 0x262626, 12);
-            c.text(
-                Area::new(empty.x, empty.y + 24, empty.w, 26),
-                message,
-                15,
-                MUTED,
-                false,
-                true,
-            );
-            if self.profiles.is_empty() {
-                self.styled_button(
-                    c,
-                    Area::new(empty.x + (empty.w - 190) / 2, empty.y + 62, 190, 36),
-                    Some(Icon::Plus),
-                    "Ajouter un profil",
-                    Action::Add,
-                    Style::Primary,
-                );
-            }
-            y += 120;
+            let empty = Area::new(left, y, inner_w, 112);
+            c.round(empty, SURFACE, BORDER, 12);
+            c.text(Area::new(left, y + 10, inner_w, 38), message, 14, SOFT, false, true);
+            self.styled_button(c, Area::new(left + (inner_w - 184) / 2, y + 56, 184, 36),
+                None, crate::lang::pick("Tout afficher", "Show all"),
+                Action::ResetDirectory, Style::Secondary);
+            y = empty.bottom();
         }
-        y += pad;
-        perf::parts("accueil : banniere / cartes / guide / profils", &[h1 - h0, h2 - h1, h3 - h2, h3.elapsed()]);
-        c.restore(saved);
-        for hit in &mut self.hits[first_hit..] {
-            hit.area = hit.area.intersection(view);
-        }
-        self.hits.retain(|hit| hit.area.w > 0 && hit.area.h > 0);
-        let content = y - top;
-        let max = (content - view.h).max(0);
-        if self.home_scroll > max {
-            self.home_scroll = max;
-            self.animating = true;
-        }
-        self.scrollbar(c, view, content, shown.min(max), view.right() - 7);
+        y
     }
     /// Shared modal chrome: surface, title, optional subtitle and close button.
     fn modal(&mut self, c: &Canvas, area: Area, title: &str, subtitle: Option<&str>, close: bool) {
-        c.vgradient(area, 0x1c1c1c, 0x151515, 12.0);
-        c.outline(area, 0x363636, 12.0);
-        c.sheen(area, 12.0);
+        // Flat surface, wide corners, a border that only closes the shape: the depth
+        // comes from the dimmed page behind and from the cards inside.
+        c.shadow(area, CARD_RADIUS, 1.0);
+        c.fill_round(area, 0x131313, CARD_RADIUS);
+        c.outline(area, 0x272727, CARD_RADIUS);
         c.title(
-            Area::new(area.x + 22, area.y + 18, area.w - 80, 32),
+            Area::new(area.x + 24, area.y + 18, area.w - 84, 34),
             title,
-            21,
+            23,
             TEXT,
         );
         if let Some(subtitle) = subtitle {
             c.text(
-                Area::new(area.x + 22, area.y + 52, area.w - 44, 22),
+                Area::new(area.x + 24, area.y + 53, area.w - 48, 22),
                 subtitle,
                 14,
                 MUTED,
@@ -3437,25 +4185,64 @@ impl Ui {
         if close {
             self.icon_button(
                 c,
-                Area::new(area.right() - 46, area.y + 16, 30, 30),
+                Area::new(area.right() - 48, area.y + 17, 32, 32),
                 Icon::Close,
                 Action::Cancel,
                 false,
             );
         }
     }
-    /// Darker footer strip along the bottom edge of a modal.
+    /// Footer strip along the bottom edge of a modal, set off by a hairline only.
     fn modal_footer(&self, c: &Canvas, area: Area) -> Area {
         let footer = Area::new(area.x + 1, area.bottom() - 68, area.w - 2, 67);
-        c.fill_round(footer, 0x151515, 11.0);
-        c.fill(Area::new(footer.x, footer.y, footer.w, 14), 0x151515);
-        c.fill(Area::new(footer.x, footer.y, footer.w, 1), 0x262626);
+        c.fill_round(footer, 0x101010, CARD_RADIUS - 1.0);
+        c.fill(Area::new(footer.x, footer.y, footer.w, 20), 0x101010);
+        c.fill(Area::new(footer.x, footer.y, footer.w, 1), 0x202020);
         footer
+    }
+    /// A card: the surface that groups rows, as in Liner's settings.
+    fn card(&self, c: &Canvas, area: Area) {
+        c.fill_round(area, SURFACE, CARD_RADIUS);
     }
     fn popup(&mut self, c: &Canvas) {
         let Some(area) = self.popup_area() else {
             return;
         };
+        self.popup_body(c, area);
+        // Le fondu d'ouverture : un voile de la couleur du fond qui s'efface.
+        let open = self.animate("popup:open", 1.0);
+        let veil = ((1.0 - open) * 255.0) as u32;
+        if veil > 0 {
+            c.fill_round(area.inset(-1), (veil << 24) | BG, CARD_RADIUS);
+        }
+    }
+    /// L'onde d'un appui : un éclat bref sur la commande et un cercle d'or qui
+    /// s'élargit depuis le point touché, puis s'efface.
+    fn press_ripple(&mut self, c: &Canvas) {
+        let Some((area, x, y, at)) = self.press else {
+            return;
+        };
+        const LENGTH: f32 = 420.0;
+        let ms = at.elapsed().as_secs_f32() * 1000.0;
+        if ms >= LENGTH {
+            self.press = None;
+            return;
+        }
+        self.animating = true;
+        let t = ms / LENGTH;
+        let ease = 1.0 - (1.0 - t).powi(3);
+        let fade = 1.0 - t;
+        let saved = c.clip(area);
+        let radius = (area.h as f32 / 2.0).min(14.0);
+        let flash = ((0x1c as f32 * fade) as u32).max(1);
+        c.fill_round(area, (flash << 24) | 0xffffff, radius);
+        let span = ((area.w * area.w + area.h * area.h) as f32).sqrt();
+        let r = (span * ease).max(2.0).round() as i32;
+        let ring = ((0x46 as f32 * fade) as u32).max(1);
+        c.circle(Area::new(x - r, y - r, r * 2, r * 2), (ring << 24) | ACCENT);
+        c.restore(saved);
+    }
+    fn popup_body(&mut self, c: &Canvas, area: Area) {
         self.hits.clear();
         match self.popup {
             Popup::Share => self.share_popup(c, area),
@@ -3577,14 +4364,82 @@ impl Ui {
                     Area::new(area.x + 22, area.y + 158, area.w - 44, 56),
                     note,
                     12,
-                    if self.proxy_error { 0xe0707a } else { MUTED },
+                    if self.proxy_error { DANGER } else { MUTED },
                 );
                 self.modal_footer(c, area);
                 self.dialog_buttons(c, area, "Enregistrer");
             }
+            Popup::Menu => {
+                c.shadow(area, CARD_RADIUS, 1.0);
+                c.fill_round(area, 0x131313, CARD_RADIUS);
+                c.outline(area, 0x272727, CARD_RADIUS);
+                let mut row = Area::new(area.x + 8, area.y + 8, area.w - 16, 40);
+                for (icon, text, action) in [
+                    (Icon::Switch, crate::lang::pick("Accueil", "Home"), Action::Home),
+                    (
+                        Icon::Search,
+                        crate::lang::pick("Changer de compte", "Switch account"),
+                        Action::Picker,
+                    ),
+                    (
+                        Icon::Plus,
+                        crate::lang::pick("Ajouter un profil", "Add a profile"),
+                        Action::Add,
+                    ),
+                ] {
+                    self.styled_button(c, row, Some(icon), text, action, Style::Ghost);
+                    row.y += 46;
+                }
+            }
+            Popup::Card => {
+                self.modal(c, area, crate::lang::pick("Options du profil", "Profile options"), None, true);
+                if let Some(profile) = self.menu_target().cloned() {
+                    let card = Area::new(area.x + 20, area.y + 64, area.w - 40, 60);
+                    c.round(card, 0x141414, 0x2a2a2a, 10);
+                    self.avatar(c, Area::new(card.x + 12, card.y + 12, 36, 36), &profile, 0x141414);
+                    c.write(
+                        Area::new(card.x + 60, card.y + 9, card.w - 72, 22),
+                        &label(&profile),
+                        15,
+                        TEXT,
+                        Weight::Semibold,
+                        Align::Left,
+                        false,
+                    );
+                    c.text(
+                        Area::new(card.x + 60, card.y + 31, card.w - 72, 20),
+                        &profile.name,
+                        13,
+                        MUTED,
+                        false,
+                        false,
+                    );
+                    let mut row = Area::new(area.x + 20, card.bottom() + 12, area.w - 40, 38);
+                    for (text, action, style) in [
+                        (
+                            crate::lang::pick("Ouvrir ce profil", "Open this profile"),
+                            Action::Open(profile.id.clone()),
+                            Style::Primary,
+                        ),
+                        (
+                            crate::lang::pick("Renommer", "Rename"),
+                            Action::Rename,
+                            Style::Secondary,
+                        ),
+                        (
+                            crate::lang::pick("Supprimer le profil…", "Delete profile…"),
+                            Action::Remove,
+                            Style::Ghost,
+                        ),
+                    ] {
+                        self.styled_button(c, row, None, text, action, style);
+                        row.y += 44;
+                    }
+                }
+            }
             Popup::Remove => {
                 self.modal(c, area, "Supprimer le profil", None, true);
-                if let Some(profile) = self.current().cloned() {
+                if let Some(profile) = self.menu_target().cloned() {
                     let card = Area::new(area.x + 20, area.y + 64, area.w - 40, 60);
                     c.round(card, 0x141414, 0x2a2a2a, 10);
                     self.avatar(c, Area::new(card.x + 12, card.y + 12, 36, 36), &profile, 0x141414);
@@ -3649,13 +4504,11 @@ impl Ui {
             return y;
         };
         let narrow = inner_w < 560;
-        let card = Area::new(left, y, inner_w, if narrow { 132 } else { 108 });
+        let card = Area::new(left, y, inner_w, if narrow { 166 } else { 132 });
         let action = Action::Sponsor;
         let hovered = self.hovered(&action, card);
-        c.shadow(card, 16.0, 0.8);
-        c.vgradient(card, if hovered { 0x242424 } else { 0x1d1d1d }, 0x141414, 16.0);
-        c.outline(card, if hovered { 0x3e3e3e } else { BORDER }, 16.0);
-        c.sheen(card, 16.0);
+        c.fill_round(card, if hovered { 0x202020 } else { SURFACE }, CARD_RADIUS);
+        c.outline(card, if hovered { 0x333333 } else { BORDER }, CARD_RADIUS);
         // Where this comes from, said plainly before anything else.
         let label = if ad.sponsored {
             crate::lang::pick("SPONSORISÉ", "SPONSORED")
@@ -3687,7 +4540,8 @@ impl Ui {
             );
             ty += 24;
         }
-        c.text(Area::new(tx, ty, tw, 36), &ad.body, 12, MUTED, false, true);
+        let bottom = card.bottom() - if ad.domain.is_empty() { 8 } else { 26 };
+        c.paragraph(Area::new(tx, ty, tw, bottom - ty), &ad.body, 12, MUTED);
         // The destination, so a click is never a surprise.
         if !ad.domain.is_empty() {
             c.text(
@@ -3715,15 +4569,15 @@ impl Ui {
         self.hits.push(Hit { area: card, action });
         // The régie counts a view only once the panel has really been on screen.
         crate::ads::painted();
-        card.bottom() + 12
+        card.bottom() + 40
     }
 
     /// Two cards on the home page that explain where stereo audio and the
     /// Allcords extensions are switched on. Returns the y below them.
     fn home_guide(&self, c: &Canvas, left: i32, y: i32, inner_w: i32) -> i32 {
         let pick = crate::lang::pick;
-        c.title(Area::new(left, y, inner_w / 2, 34), "Guide", 18, TEXT);
-        let title_w = c.measure("Guide", 18, Weight::Bold);
+        c.display(Area::new(left, y, inner_w / 2, 36), "Guide", 26, TEXT);
+        let title_w = c.measure("Guide", 26, Weight::Regular);
         c.text(
             Area::new(left + title_w + 12, y + 9, inner_w - title_w - 12, 18),
             pick("Deux réglages à activer, profil par profil", "Two settings to switch on, profile by profile"),
@@ -3732,7 +4586,7 @@ impl Ui {
             false,
             false,
         );
-        let y = y + 44;
+        let y = y + 48;
         let cards = [
             (
                 Icon::Speaker,
@@ -3763,14 +4617,11 @@ impl Ui {
         for (index, (icon, title, subtitle, option, note)) in cards.iter().enumerate() {
             let (col, row) = (index as i32 % columns, index as i32 / columns);
             let card = Area::new(left + col * (card_w + gap), y + row * (card_h + gap), card_w, card_h);
-            c.shadow(card, 16.0, 0.9);
-            c.vgradient(card, 0x202020, 0x151515, 16.0);
-            c.outline(card, BORDER, 16.0);
-            c.sheen(card, 16.0);
+            c.fill_round(card, SURFACE, CARD_RADIUS);
+            c.outline(card, BORDER, CARD_RADIUS);
             // Header: icon, title, one-line purpose.
             let badge = Area::new(card.x + 18, card.y + 18, 44, 44);
-            c.vgradient(badge, 0x323232, 0x222222, 12.0);
-            c.outline(badge, 0x404040, 12.0);
+            c.fill_round(badge, RAISED, 14.0);
             c.icon(badge, *icon, TEXT);
             let tx = badge.right() + 14;
             let tw = card.right() - tx - 18;
@@ -3850,6 +4701,12 @@ impl Ui {
                 Some(self.native_capture),
             ),
             (
+                Icon::Monitor,
+                "Caméra nette",
+                Action::SharpCamera,
+                Some(self.sharp_camera),
+            ),
+            (
                 Icon::Puzzle,
                 "Extensions (Allcords)",
                 Action::Vencord,
@@ -3884,18 +4741,21 @@ impl Ui {
     }
     fn manage_height(&self) -> i32 {
         let stereo_extra = if self.stereo { 16 } else { 0 };
-        12 + 56 + 9 + self.manage_items().len() as i32 * 38 + stereo_extra + 9 + 2 * 38 + 6
+        8 + 56 + 8 + (self.manage_items().len() as i32 * 38 + stereo_extra + 8) + 8 + 2 * 38 + 8
     }
     fn manage_menu(&mut self, c: &Canvas, area: Area) {
-        c.vgradient(area, 0x171717, 0x0f0f0f, 12.0);
-        c.outline(area, 0x323232, 12.0);
-        c.sheen(area, 12.0);
-        let x = area.x + 6;
-        let w = area.w - 12;
+        c.shadow(area, CARD_RADIUS, 1.0);
+        c.fill_round(area, 0x131313, CARD_RADIUS);
+        c.outline(area, 0x272727, CARD_RADIUS);
+        let x = area.x + 8;
+        let w = area.w - 16;
+        // The open account in a block of its own at the top, the way Liner pins it.
+        let head = Area::new(x, area.y + 8, w, 56);
         if let Some(profile) = self.current().cloned() {
-            self.avatar(c, Area::new(area.x + 14, area.y + 16, 36, 36), &profile, 0x111111);
+            c.fill_round(head, RAISED, 14.0);
+            self.avatar(c, Area::new(head.x + 10, head.y + 10, 36, 36), &profile, RAISED);
             c.write(
-                Area::new(area.x + 60, area.y + 14, area.w - 72, 22),
+                Area::new(head.x + 56, head.y + 8, head.w - 66, 22),
                 &label(&profile),
                 15,
                 TEXT,
@@ -3904,7 +4764,7 @@ impl Ui {
                 false,
             );
             c.text(
-                Area::new(area.x + 60, area.y + 35, area.w - 72, 20),
+                Area::new(head.x + 56, head.y + 29, head.w - 66, 20),
                 &profile.name,
                 13,
                 MUTED,
@@ -3912,16 +4772,20 @@ impl Ui {
                 false,
             );
         }
-        let mut y = area.y + 12 + 56;
-        c.fill(Area::new(x + 6, y + 4, w - 12, 1), 0x262626);
-        y += 9;
-        for (icon, text, action, toggle) in self.manage_items() {
+        let mut y = head.bottom() + 8;
+        // Every switch grouped in a single card, like Liner's settings rows.
+        let items = self.manage_items();
+        let stereo_extra = if self.stereo { 16 } else { 0 };
+        let group = Area::new(x, y, w, items.len() as i32 * 38 + stereo_extra + 8);
+        self.card(c, group);
+        y += 4;
+        for (icon, text, action, toggle) in items {
             let tall = action == Action::Stereo && self.stereo;
-            let row = Area::new(x, y, w, if tall { 52 } else { 36 });
+            let row = Area::new(x + 4, y, w - 8, if tall { 52 } else { 36 });
             y += row.h + 2;
             let hovered = self.hovered(&action, row);
             if hovered {
-                c.fill_round(row, 0x262626, 7.0);
+                c.fill_round(row, 0x212121, 10.0);
             }
             let line_h = 36;
             c.icon(
@@ -3961,28 +4825,32 @@ impl Ui {
             }
             self.hits.push(Hit { area: row, action });
         }
-        c.fill(Area::new(x + 6, y + 3, w - 12, 1), 0x262626);
-        y += 9;
+        y = group.bottom() + 8;
         for (icon, text, action) in [
             (Icon::Power, "Fermer le profil", Action::Close),
             (Icon::Trash, "Supprimer le profil…", Action::Remove),
         ] {
             let row = Area::new(x, y, w, 36);
             y += 38;
+            // Deleting is the only thing here that cannot be undone: it says so.
+            let danger = action == Action::Remove;
             let hovered = self.hovered(&action, row);
             if hovered {
-                c.fill_round(row, 0x262626, 7.0);
+                c.fill_round(row, if danger { 0x2a1b1b } else { 0x212121 }, 10.0);
             }
-            c.icon(
-                Area::new(row.x + 10, row.y + 9, 18, 18),
-                icon,
-                if hovered { TEXT } else { SOFT },
-            );
+            let ink = if danger {
+                DANGER
+            } else if hovered {
+                TEXT
+            } else {
+                SOFT
+            };
+            c.icon(Area::new(row.x + 10, row.y + 9, 18, 18), icon, ink);
             c.text(
                 Area::new(row.x + 38, row.y, row.w - 50, row.h),
                 text,
                 14,
-                TEXT,
+                if danger { DANGER } else { TEXT },
                 false,
                 false,
             );
@@ -3997,7 +4865,9 @@ impl Ui {
         } else {
             "Accès au microphone"
         };
-        c.round(area, SURFACE, 0x303030, 12);
+        c.shadow(area, CARD_RADIUS, 1.0);
+        c.fill_round(area, 0x131313, CARD_RADIUS);
+        c.outline(area, 0x272727, CARD_RADIUS);
         let badge = Area::new(area.x + 22, area.y + 22, 48, 48);
         c.circle(badge, 0x2a2a2a);
         c.icon(badge, if camera { Icon::Camera } else { Icon::Mic }, TEXT);
@@ -4082,6 +4952,7 @@ impl Ui {
             (720, 30) => "Équilibré",
             (720, 60) => "Fluidité",
             (1080, 15) => "Texte",
+            (1080, 60) => "Qualité max",
             _ => "Personnalisé",
         };
         format!(
@@ -4367,11 +5238,20 @@ impl Ui {
                     fps: 15,
                 },
             ),
+            (
+                "Qualité max",
+                3,
+                crate::capture::Quality {
+                    height: 1080,
+                    fps: 60,
+                },
+            ),
         ];
+        let preset_width = (inner.w - 24) / 4;
         for (index, (name, preset, quality)) in presets.into_iter().enumerate() {
             self.button(
                 c,
-                Area::new(inner.x + index as i32 * (width + 8), top + 26, width, 36),
+                Area::new(inner.x + index as i32 * (preset_width + 8), top + 26, preset_width, 36),
                 name,
                 Action::CapturePreset(preset),
                 self.share_quality == quality,
@@ -4490,7 +5370,11 @@ impl Ui {
     /// Physical area to repaint: only the open popup once it has been drawn in full,
     /// so scrolling or hovering in it does not redraw the whole window every frame.
     fn repaint_area(&self) -> Option<RECT> {
-        if self.popup == Popup::None || self.painted_popup != self.popup || self.tooltip_area.is_some() {
+        if self.popup == Popup::None
+            || self.painted_popup != self.popup
+            || self.tooltip_area.is_some()
+            || self.press.is_some()
+        {
             return None;
         }
         let r = self.popup_area()?.physical(self.scale);
@@ -4512,6 +5396,7 @@ impl Ui {
             && dirty.bottom <= area.bottom
         {
             self.popup(c);
+            self.press_ripple(c);
             self.publish_overlay();
             return;
         }
@@ -4519,6 +5404,7 @@ impl Ui {
         self.hits.clear();
         // The home banner sets it again if it still shows.
         self.festive_logo_spot = None;
+        self.koi_area = None;
         let t0 = std::time::Instant::now();
         c.fill(Area::new(0, 0, self.width, self.height), BG);
         self.rail(c);
@@ -4534,18 +5420,27 @@ impl Ui {
         perf::parts("rail / en-tete / page", &[t1 - t0, t2 - t1, t3 - t2]);
         self.popup(c);
         self.tooltip(c);
+        self.press_ripple(c);
         self.publish_overlay();
-        // Animated Christmas only while nothing sits on top (popups stay still).
-        self.festive_live = self.festive.then_some(true);
+        // La couche animée tourne même sous une fenêtre : sinon les carpes se
+        // figent dès qu'un dialogue s'ouvre, ce qui se voit tout de suite.
+        self.festive_live = (self.festive || self.koi_area.is_some()).then_some(true);
     }
     fn click(&mut self, x: i32, y: i32) {
-        let action = self
+        let found = self
             .hits
             .iter()
             .rev()
             .find(|hit| hit.area.contains(x, y))
-            .map(|hit| hit.action.clone());
+            .map(|hit| (hit.area, hit.action.clone()));
+        if let Some((area, _)) = found {
+            self.press = Some((area, x, y, std::time::Instant::now()));
+        }
+        let action = found.map(|(_, action)| action);
         if let Some(action) = action {
+            if action != Action::Radial {
+                self.radial = false;
+            }
             self.search_focus = action == Action::Search;
             self.select_all = false;
             self.activate(action);
@@ -4554,6 +5449,7 @@ impl Ui {
         {
             self.dismiss_popup();
         } else {
+            self.radial = false;
             self.search_focus = false;
         }
     }
@@ -4568,6 +5464,7 @@ impl Ui {
             return;
         }
         if key == 27 {
+            self.radial = false;
             self.dismiss_popup();
             return;
         }
@@ -4575,7 +5472,7 @@ impl Ui {
             if self.popup != Popup::None {
                 self.activate(Action::Confirm);
             } else if self.search_focus
-                && let Some(p) = self.sorted(&self.home_query).first()
+                && let Some(p) = self.directory().first()
             {
                 self.activate(Action::Open(p.id.clone()));
             }
@@ -4711,6 +5608,7 @@ impl NativeShell {
             audio_input: None,
             busy: false,
             native_capture: true,
+            sharp_camera: false,
             vencord: false,
             capturing: false,
             update: None,
@@ -4732,6 +5630,11 @@ impl NativeShell {
             rail: rail_width(f64::from(size.width)),
             popup: Popup::None,
             home_query: String::new(),
+            filter: DirectoryFilter::All,
+            koi_area: None,
+            menu_profile: None,
+            radial: false,
+            press: None,
             picker_query: String::new(),
             edit_name: String::new(),
             edit_proxy: String::new(),
@@ -4808,6 +5711,10 @@ impl NativeShell {
         };
         let active_changed = ui.active.as_deref() != snapshot.active;
         ui.profiles = snapshot.profiles.to_vec();
+        if ui.profiles.is_empty() {
+            ui.filter = DirectoryFilter::All;
+            ui.home_query.clear();
+        }
         ui.active = snapshot.active.map(str::to_owned);
         ui.page = snapshot.page;
         ui.detail = snapshot.detail.into();
@@ -4815,6 +5722,7 @@ impl NativeShell {
         ui.audio_input = snapshot.audio_input;
         ui.busy = snapshot.busy;
         ui.native_capture = snapshot.native_capture;
+        ui.sharp_camera = snapshot.sharp_camera;
         ui.vencord = snapshot.vencord;
         ui.background = snapshot.background;
         ui.capturing = snapshot.capturing;
@@ -5034,7 +5942,7 @@ unsafe extern "system" fn window_proc(
                     if let Ok(mut ui) = state.try_borrow_mut()
                         && let Some(canvas) = Canvas::new(buffer, ui.scale)
                     {
-                        let scene = if ui.festive_live.is_some() || ui.festive { scene_buffer(dc, w, h) } else { None };
+                        let scene = if ui.page == Page::Home || ui.festive { scene_buffer(dc, w, h) } else { None };
                         let started = std::time::Instant::now();
                         let dirty = paint.rcPaint;
                         if tick && !SCENE_STALE.get() && SCENE_READY.get() && ui.festive_live.is_some()
@@ -5100,7 +6008,7 @@ unsafe extern "system" fn window_proc(
                             perf::animation_frame(false);
                         }
                         if ui.animating || ui.festive_live == Some(true) {
-                            frames::start(hwnd);
+                            frames::start(hwnd, !ui.animating);
                             let _ = KillTimer(Some(hwnd), ANIMATION_TIMER);
                             let _ = KillTimer(Some(hwnd), FESTIVE_TIMER);
                         } else if ui.spinner_area.is_some() {
@@ -5196,8 +6104,12 @@ unsafe extern "system" fn window_proc(
             let festive_only = match state.try_borrow_mut() {
                 Ok(mut ui) => {
                     let moved = ui.step_animations();
-                    // A spinner turns with the whole page drawn again.
-                    !moved && !ui.animating && ui.spinner_area.is_none() && ui.festive_live.is_some()
+                    let still = !moved && !ui.animating && ui.spinner_area.is_none();
+                    // Rien d'autre ne bouge : la page en cache, puis seulement
+                    // la couche animée par-dessus (carpes, neige). L'accueil
+                    // n'a plus à se redessiner entier à chaque image, ce qui
+                    // le limitait à quinze images par seconde.
+                    still && ui.festive_live.is_some()
                 }
                 Err(_) => false,
             };

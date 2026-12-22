@@ -55,6 +55,10 @@ pub fn set_capture_preference(web: &WebView, enabled: bool) -> wry::Result<()> {
     ))
 }
 
+pub fn set_sharp_camera(web: &WebView, enabled: bool) -> wry::Result<()> {
+    web.evaluate_script(&format!("window.__allcordsSharpCamera = {enabled};"))
+}
+
 pub fn post_capture_frame(
     web: &WebView,
     key: &Key,
@@ -319,6 +323,7 @@ pub fn build(
         .map(|enabled| stereo_preference_script(enabled, 0))
         .unwrap_or_default();
     let native_capture = profile.native_capture.unwrap_or(true);
+    let sharp_camera = profile.sharp_camera.unwrap_or(false);
     // The Vencord mod is baked into the document-start script, so a profile with it
     // turned off never carries its code at all.
     let vencord = if profile.vencord == Some(true) {
@@ -328,10 +333,12 @@ pub fn build(
     };
     // A custom background works without the mod: it is only injected CSS.
     let background = crate::background::injection(background_dir);
+    // La neige ne tombe sur Discord que si le mode Noël est allumé.
+    let snow = if crate::native_shell::christmas_season() { SNOW_SCRIPT } else { "" };
     let web = WebViewBuilder::new_with_web_context(context)
         .with_profile_name(profile.browser_name())
         .with_initialization_script(format!(
-            "window.__allcordsNativeCaptureEnabled = {native_capture};\n{CAPTURE_SCRIPT}\n{ACTIVITY_SCRIPT}\n{stereo_preference}\n{STEREO_SCRIPT}\n{SNOW_SCRIPT}\n{background}\n{vencord}"
+            "window.__allcordsNativeCaptureEnabled = {native_capture};\nwindow.__allcordsSharpCamera = {sharp_camera};\n{CAPTURE_SCRIPT}\n{ACTIVITY_SCRIPT}\n{stereo_preference}\n{STEREO_SCRIPT}\n{snow}\n{background}\n{vencord}"
         ))
         // The proxy, when the user set one, rides with the engine arguments: every
         // account shares one WebView2 environment, so it is the same for all of them

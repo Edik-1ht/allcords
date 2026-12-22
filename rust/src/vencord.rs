@@ -83,8 +83,50 @@ fn plugin_paths(dir: &Path) -> Vec<std::path::PathBuf> {
     paths
 }
 
-/// Load existing JavaScript plugins and compile TypeScript/JSX entries locally.
+/// Fingerprint of the folder: every file with its size and date. Compiling a
+/// TypeScript plugin costs real time, and a profile is opened again and again.
+fn folder_stamp(dir: &Path) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    let mut walk = vec![dir.to_path_buf()];
+    while let Some(current) = walk.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else { continue };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                walk.push(entry.path());
+                continue;
+            }
+            let time = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_millis());
+            parts.push(format!("{}|{}|{time}", entry.path().display(), meta.len()));
+        }
+    }
+    parts.sort();
+    parts.join("\n")
+}
+
+/// The user plugins, built once and kept until a file in the folder changes.
 fn user_plugins(dir: &Path) -> String {
+    static CACHE: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+    let stamp = folder_stamp(dir);
+    if let Ok(cache) = CACHE.lock()
+        && let Some((seen, script)) = cache.as_ref()
+        && *seen == stamp
+    {
+        return script.clone();
+    }
+    let script = build_user_plugins(dir);
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = Some((stamp, script.clone()));
+    }
+    script
+}
+
+/// Load existing JavaScript plugins and compile TypeScript/JSX entries locally.
+fn build_user_plugins(dir: &Path) -> String {
     let mut out = String::new();
     let mut compiled = Vec::new();
     for path in plugin_paths(dir) {
@@ -330,6 +372,27 @@ mod tests {
         assert!(script.find("window.__a=1;") < script.find("window.__b=1;"));
         assert!(script.contains("[Allcords plugin a.js]"));
         assert!(!script.contains("plugin: notes.txt"), "les non-.js sont ignorés");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_cache_follows_a_changed_plugin() {
+        let dir = std::env::temp_dir().join(format!("allcords-cache-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.js"), "window.__v=1;").unwrap();
+        assert!(user_plugins(&dir).contains("window.__v=1;"));
+        // The same folder, untouched: the same script, without compiling again.
+        assert!(user_plugins(&dir).contains("window.__v=1;"));
+        // Same length, new content: the date alone has to invalidate the cache.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(dir.join("a.js"), "window.__v=2;").unwrap();
+        let script = user_plugins(&dir);
+        assert!(script.contains("window.__v=2;"), "{script}");
+        assert!(!script.contains("window.__v=1;"), "ancienne version encore servie");
+        // A new file is picked up too.
+        std::fs::write(dir.join("b.js"), "window.__w=1;").unwrap();
+        assert!(user_plugins(&dir).contains("window.__w=1;"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

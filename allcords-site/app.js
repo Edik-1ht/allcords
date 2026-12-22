@@ -182,3 +182,28 @@ if (!still) {
     demo.style.setProperty('--sx', (20 * (1 - p)).toFixed(2) + 'deg'); demo.style.setProperty('--ss', (.93 + .07 * p).toFixed(3)); };
   addEventListener('scroll', unfold, {passive: true}); addEventListener('resize', unfold); unfold();
 }
+
+// ---------- home mock: the app's new home, with the same soft answers ----------
+if ($('#home')) {
+  // A press: a short flash on the control and a gold wave from the point touched.
+  const press = e => {
+    if (still) return;
+    const b = e.currentTarget, r = b.getBoundingClientRect(), d = Math.hypot(r.width, r.height) * 2;
+    const flash = document.createElement('span'); flash.className = 'ah-flash';
+    const wave = document.createElement('span'); wave.className = 'ah-ripple';
+    wave.style.width = wave.style.height = d + 'px';
+    wave.style.left = (e.clientX - r.left - d / 2) + 'px'; wave.style.top = (e.clientY - r.top - d / 2) + 'px';
+    b.append(flash, wave); setTimeout(() => { flash.remove(); wave.remove(); }, 500);
+  };
+  $$('#home button').forEach(b => b.addEventListener('pointerdown', press));
+  // The + opens four profiles around it; any click elsewhere folds them back.
+  const radial = $('.ah-radial'), plus = $('.ah-plus');
+  const fold = open => { radial.classList.toggle('open', open); plus.setAttribute('aria-expanded', String(open)); };
+  plus.addEventListener('click', () => fold(!radial.classList.contains('open')));
+  document.addEventListener('click', e => { if (!radial.contains(e.target)) fold(false); });
+  // Filters work like the app's: the other cards step back.
+  $$('.ah-filters button').forEach(b => b.addEventListener('click', () => {
+    $$('.ah-filters button').forEach(x => x.classList.toggle('on', x === b));
+    $$('.ah-card').forEach(c => c.classList.toggle('hide', b.dataset.f !== 'all' && c.dataset.kind !== b.dataset.f));
+  }));
+}

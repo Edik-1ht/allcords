@@ -147,6 +147,8 @@ fn english_for(fr: &str) -> Option<&'static str> {
         "Équilibré" => "Balanced",
         "Fluidité" => "Smooth",
         "Texte" => "Text",
+        "Qualité max" => "Max quality",
+        "Caméra nette" => "Sharp camera",
         "Personnalisé" => "Custom",
         "Partager l'écran" => "Share your screen",
         "Qualité du partage. Discord applique ses propres limites." => {

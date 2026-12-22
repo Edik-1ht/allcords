@@ -128,6 +128,9 @@ enum Command {
     SetNativeCapture {
         enabled: bool,
     },
+    SetSharpCamera {
+        enabled: bool,
+    },
     StartNativeCapture {
         source: capture::Source,
         quality: capture::Quality,
@@ -214,6 +217,7 @@ struct ShellState<'a> {
     vencord: bool,
     busy: bool,
     native_capture: bool,
+    sharp_camera: bool,
     capturing: bool,
     background: bool,
     loaded: Vec<String>,
@@ -861,6 +865,15 @@ impl App {
                     self.set_native_capture(&id, enabled)?;
                 }
             }
+            Command::SetSharpCamera { enabled } => {
+                if let Some(id) = self.active.clone() {
+                    self.profiles.set_sharp_camera(&id, enabled)?;
+                    if let Some(tab) = self.tabs.get(&id) {
+                        browser::set_sharp_camera(&tab.web, enabled)?;
+                    }
+                    self.render();
+                }
+            }
             Command::CancelNativeCapture => self.cancel_capture(),
             Command::StartNativeCapture {
                 source,
@@ -1353,6 +1366,11 @@ impl App {
                 .as_deref()
                 .and_then(|id| self.profiles.get(id).ok())
                 .is_some_and(|p| p.native_capture.unwrap_or(true)),
+            sharp_camera: self
+                .active
+                .as_deref()
+                .and_then(|id| self.profiles.get(id).ok())
+                .is_some_and(|p| p.sharp_camera.unwrap_or(false)),
             vencord: self
                 .active
                 .as_deref()

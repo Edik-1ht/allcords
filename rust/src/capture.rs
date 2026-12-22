@@ -390,7 +390,9 @@ pub fn stream_log(line: &str) {
     }
     if let Ok(mut file) = options.open(path) {
         use std::io::Write;
-        let _ = writeln!(file, "[{stamp}] {line}");
+        // One single write: the capture, audio and interface threads all log here,
+        // and `writeln!` would cut the line into several writes that interleave.
+        let _ = file.write_all(format!("[{stamp}] {line}\n").as_bytes());
     }
 }
 

@@ -26,6 +26,9 @@ pub struct Profile {
     pub stereo: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub native_capture: Option<bool>,
+    /// Camera keeps its resolution when the connection weakens (fewer frames instead).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sharp_camera: Option<bool>,
     /// Loads the Vencord client mod into this profile's Discord when true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vencord: Option<bool>,
@@ -167,6 +170,7 @@ impl Profiles {
             needs_account_name: true,
             stereo: Some(false),
             native_capture: None,
+            sharp_camera: None,
             vencord: Some(false),
         });
         self.save(next)?;
@@ -269,6 +273,19 @@ impl Profiles {
             .find(|entry| entry.id == id)
             .context("Ce profil n'existe plus.")?;
         profile.native_capture = Some(enabled);
+        self.save(next)
+    }
+
+    pub fn set_sharp_camera(&mut self, id: &str, enabled: bool) -> Result<()> {
+        if self.get(id)?.sharp_camera == Some(enabled) {
+            return Ok(());
+        }
+        let mut next = self.entries.clone();
+        let profile = next
+            .iter_mut()
+            .find(|entry| entry.id == id)
+            .context("Ce profil n'existe plus.")?;
+        profile.sharp_camera = Some(enabled);
         self.save(next)
     }
 

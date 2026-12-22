@@ -41,15 +41,18 @@
   }
 
   // Camera: when Discord's bitrate is short, lower the resolution a little rather
-  // than drop frames, so the picture stays fluid. Discord's bitrate is untouched.
+  // than drop frames, so the picture stays fluid ("balanced"). With "Caméra nette"
+  // on, keep the resolution and send fewer frames instead. Discord's bitrate and
+  // resolution limits are untouched either way.
   const cameras = new WeakSet();
+  const cameraPreference = () => (window.__allcordsSharpCamera ? 'maintain-resolution' : 'balanced');
   const senderProto = window.RTCRtpSender?.prototype;
   const setParams = senderProto?.setParameters;
   if (typeof setParams === 'function') {
     senderProto.setParameters = function (parameters, ...rest) {
       try {
         if (this.track && cameras.has(this.track) && parameters && typeof parameters === 'object') {
-          parameters.degradationPreference = 'balanced';
+          parameters.degradationPreference = cameraPreference();
         }
       } catch { /* Keep Discord's parameters. */ }
       return setParams.call(this, parameters, ...rest);
@@ -60,17 +63,19 @@
   // resent packets arrive in time instead of freezing the picture.
   const VIDEO_BUFFER_MS = 150;
   const tuned = new WeakSet();
+  const cameraApplied = new WeakMap();
   function tune(connection) {
     let senders = [], receivers = [];
     try { senders = connection.getSenders(); receivers = connection.getReceivers(); } catch { return; }
     for (const sender of senders) {
-      if (!sender.track || !cameras.has(sender.track) || tuned.has(sender)) continue;
+      const wanted = cameraPreference();
+      if (!sender.track || !cameras.has(sender.track) || cameraApplied.get(sender) === wanted) continue;
       try {
         const params = sender.getParameters();
         if (!params.encodings?.length) continue;
-        tuned.add(sender);
-        if (params.degradationPreference !== 'balanced') {
-          sender.setParameters({...params, degradationPreference: 'balanced'}).catch(() => tuned.delete(sender));
+        cameraApplied.set(sender, wanted);
+        if (params.degradationPreference !== wanted) {
+          sender.setParameters({...params, degradationPreference: wanted}).catch(() => cameraApplied.delete(sender));
         }
       } catch { /* Not supported here. */ }
     }
