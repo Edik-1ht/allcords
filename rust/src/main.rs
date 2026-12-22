@@ -13,6 +13,7 @@ mod overlay;
 mod permissions;
 mod profiles;
 mod signing;
+mod support;
 mod terms;
 mod audio;
 mod lang;
@@ -144,6 +145,9 @@ enum Command {
         remember: bool,
     },
     Update,
+    /// Share a diagnostic with the support team, and stop sharing.
+    StartSupport,
+    StopSupport,
 }
 
 enum Event {
@@ -188,6 +192,10 @@ enum Event {
     Sponsor,
     /// Allcords was started again while already running: show this window.
     ShowRequested,
+    /// The support share got its code, or could not start.
+    SupportStarted(std::result::Result<String, String>),
+    /// The support share ended on its own (the server closed the session).
+    SupportStopped,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize)]
@@ -304,6 +312,8 @@ struct App {
     permission: Option<permissions::Key>,
     permission_queue: VecDeque<permissions::Key>,
     update: Option<(updater::Release, updater::Status)>,
+    /// The live remote-support share, while the member keeps it open.
+    support: Option<support::Session>,
 }
 
 impl App {
@@ -347,6 +357,7 @@ impl App {
             permission: None,
             permission_queue: VecDeque::new(),
             update: None,
+            support: None,
         })
     }
 
@@ -360,6 +371,18 @@ impl App {
                 }
             }
             Event::Sponsor => self.render(),
+            Event::SupportStarted(result) => {
+                if result.is_err() {
+                    self.support = None;
+                }
+                self.shell.support_result(result);
+                self.render();
+            }
+            Event::SupportStopped => {
+                self.support = None;
+                self.shell.support_idle();
+                self.render();
+            }
             Event::UpdateAvailable(release) => {
                 let busy = self.update.as_ref().is_some_and(|(_, status)| {
                     matches!(status, updater::Status::Downloading(_) | updater::Status::Ready)
@@ -947,8 +970,47 @@ impl App {
                     self.resolve_permission(&key, allow, remember);
                 }
             }
+            Command::StartSupport => self.start_support(),
+            Command::StopSupport => {
+                if let Some(session) = self.support.take() {
+                    session.stop();
+                }
+            }
         }
         Ok(())
+    }
+
+    /// Gathers the diagnostic the member agreed to share and starts the live session. The
+    /// settings are counts over the accounts, never a name, a token or a message.
+    fn start_support(&mut self) {
+        if self.support.is_some() {
+            return;
+        }
+        let on = |pick: fn(&profiles::Profile) -> Option<bool>| {
+            self.profiles.entries.iter().filter(|p| pick(p) == Some(true)).count()
+        };
+        let settings = serde_json::json!({
+            "proxy": !network::address().is_empty(),
+            "language": if lang::english() { "en" } else { "fr" },
+            "extensions_on": on(|p| p.vencord),
+            "native_share_on": on(|p| p.native_capture),
+            "sharp_camera_on": on(|p| p.sharp_camera),
+            "stereo_on": on(|p| p.stereo),
+        });
+        let screen = self
+            .window
+            .current_monitor()
+            .map(|m| {
+                let size = m.size();
+                format!("{} x {} à {:.0} %", size.width, size.height, m.scale_factor() * 100.0)
+            })
+            .unwrap_or_default();
+        let context = support::Context {
+            accounts: self.profiles.entries.len(),
+            screen,
+            settings,
+        };
+        self.support = Some(support::start(context, self.proxy.clone()));
     }
 
     fn resolve_permission(&self, key: &permissions::Key, allow: bool, remember: bool) {

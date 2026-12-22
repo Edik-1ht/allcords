@@ -1553,6 +1553,20 @@ enum Action {
     Credit(u8),
     /// Opens the sponsor panel's link in the user's own browser.
     Sponsor,
+    /// Opens the remote-support panel, and starts or stops the share.
+    Support,
+    SupportStart,
+    SupportStop,
+}
+/// Where the remote-support share is for the member.
+#[derive(Clone, PartialEq, Eq)]
+enum SupportUi {
+    Idle,
+    Starting,
+    /// Sharing: the code to give the founder.
+    Active(String),
+    /// Could not start: the reason to show.
+    Failed(String),
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Popup {
@@ -1570,6 +1584,8 @@ enum Popup {
     Permission,
     /// The proxy address shared by every account.
     Proxy,
+    /// Share a diagnostic with the support team.
+    Support,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Hit {
@@ -2061,6 +2077,8 @@ struct Ui {
     /// The proxy address being typed, and whether the last save was refused.
     edit_proxy: String,
     proxy_error: bool,
+    /// Where the remote-support share is: idle, waiting for a code, live, or failed.
+    support: SupportUi,
     search_focus: bool,
     select_all: bool,
     typing_surrogate: Option<u16>,
@@ -2245,6 +2263,13 @@ impl Ui {
                 return Some(Area::new(self.rail + 10, HEADER_HEIGHT + 6, w, 152));
             }
             Popup::Card => 268,
+            Popup::Support => {
+                if matches!(self.support, SupportUi::Active(_)) {
+                    330
+                } else {
+                    250
+                }
+            }
             Popup::Remove => 270,
             Popup::Notice if self.notice_festive => 300,
             Popup::Notice => 220,
@@ -2333,6 +2358,17 @@ impl Ui {
         match action {
             Action::Language(english) => crate::lang::set(english),
             Action::Proxy => self.set_popup(Popup::Proxy),
+            Action::Support => self.set_popup(Popup::Support),
+            Action::SupportStart => {
+                if matches!(self.support, SupportUi::Idle | SupportUi::Failed(_)) {
+                    self.support = SupportUi::Starting;
+                    self.send(Command::StartSupport);
+                }
+            }
+            Action::SupportStop => {
+                self.support = SupportUi::Idle;
+                self.send(Command::StopSupport);
+            }
             Action::Credit(index) => self.send(Command::OpenCredit { index }),
             Action::Sponsor => self.send(Command::OpenSponsor),
             Action::Picker => self.set_popup(Popup::Picker),
@@ -4369,6 +4405,76 @@ impl Ui {
                 self.modal_footer(c, area);
                 self.dialog_buttons(c, area, "Enregistrer");
             }
+            Popup::Support => {
+                let support = self.support.clone();
+                self.modal(
+                    c,
+                    area,
+                    crate::lang::pick("Aide — partager avec le support", "Help — share with support"),
+                    Some(crate::lang::pick(
+                        "Jamais ton mot de passe, ton token ni tes messages.",
+                        "Never your password, your token or your messages.",
+                    )),
+                    true,
+                );
+                let pad = Area::new(area.x + 22, area.y + 84, area.w - 44, 68);
+                match &support {
+                    SupportUi::Idle | SupportUi::Failed(_) => {
+                        c.paragraph(
+                            pad,
+                            crate::lang::pick(
+                                "Crée un code et donne-le à l'équipe Allcords. Elle verra ta version, ton Windows, tes réglages et tes dernières erreurs — de quoi comprendre ton problème.",
+                                "Create a code and give it to the Allcords team. They will see your version, your Windows, your settings and your recent errors — enough to understand your problem.",
+                            ),
+                            13,
+                            SOFT,
+                        );
+                        if let SupportUi::Failed(message) = &support {
+                            c.paragraph(Area::new(area.x + 22, area.y + 152, area.w - 44, 36), message, 12, DANGER);
+                        }
+                        self.styled_button(
+                            c,
+                            Area::new(area.x + 20, area.bottom() - 56, area.w - 40, 40),
+                            Some(Icon::Window),
+                            crate::lang::pick("Créer un code de support", "Create a support code"),
+                            Action::SupportStart,
+                            Style::Primary,
+                        );
+                    }
+                    SupportUi::Starting => {
+                        c.text(
+                            pad,
+                            crate::lang::pick("Création du code…", "Creating the code…"),
+                            14,
+                            TEXT,
+                            false,
+                            false,
+                        );
+                    }
+                    SupportUi::Active(code) => {
+                        let field = Area::new(area.x + 20, area.y + 86, area.w - 40, 54);
+                        c.round(field, RAISED, 0x2f2f2f, 12);
+                        c.text(field, code, 27, TEXT, true, true);
+                        c.paragraph(
+                            Area::new(area.x + 22, area.y + 150, area.w - 44, 60),
+                            crate::lang::pick(
+                                "Donne ce code à l'équipe Allcords. Tant que ce partage reste allumé, elle voit ton app en direct. Ferme Allcords ou appuie sur Arrêter pour tout couper.",
+                                "Give this code to the Allcords team. While this share stays on, they see your app live. Close Allcords or press Stop to end it.",
+                            ),
+                            13,
+                            SOFT,
+                        );
+                        self.styled_button(
+                            c,
+                            Area::new(area.x + 20, area.bottom() - 56, area.w - 40, 40),
+                            Some(Icon::Stop),
+                            crate::lang::pick("Arrêter le partage", "Stop sharing"),
+                            Action::SupportStop,
+                            Style::Secondary,
+                        );
+                    }
+                }
+            }
             Popup::Menu => {
                 c.shadow(area, CARD_RADIUS, 1.0);
                 c.fill_round(area, 0x131313, CARD_RADIUS);
@@ -4737,6 +4843,16 @@ impl Ui {
         if self.capturing {
             items.push((Icon::Stop, "Arrêter le partage", Action::CaptureStop, None));
         }
+        items.push((
+            Icon::Window,
+            if matches!(self.support, SupportUi::Active(_)) {
+                crate::lang::pick("Partage avec le support (en cours)", "Support share (on)")
+            } else {
+                crate::lang::pick("Aide — partager mon app", "Help — share my app")
+            },
+            Action::Support,
+            None,
+        ));
         items
     }
     fn manage_height(&self) -> i32 {
@@ -5639,6 +5755,7 @@ impl NativeShell {
             edit_name: String::new(),
             edit_proxy: String::new(),
             proxy_error: false,
+            support: SupportUi::Idle,
             search_focus: false,
             select_all: false,
             typing_surrogate: None,
@@ -5879,6 +5996,23 @@ impl NativeShell {
         state.notice = message;
         state.set_popup(Popup::Notice);
         drop(state);
+        self.invalidate();
+    }
+    /// The support share got its code (or could not start): shown in the support panel.
+    pub fn support_result(&self, result: std::result::Result<String, String>) {
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.support = match result {
+                Ok(code) => SupportUi::Active(code),
+                Err(message) => SupportUi::Failed(message),
+            };
+        }
+        self.invalidate();
+    }
+    /// The share ended: back to the starting point.
+    pub fn support_idle(&self) {
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            state.support = SupportUi::Idle;
+        }
         self.invalidate();
     }
     pub fn avatar_ready(&self, url: String, picture: Option<Picture>) {
