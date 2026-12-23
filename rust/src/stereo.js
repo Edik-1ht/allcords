@@ -35,11 +35,6 @@
     };
   }
 
-  function canFallback(error) {
-    return error?.name === 'OverconstrainedError'
-      && (!error.constraint || error.constraint === 'channelCount');
-  }
-
   function inputChannels() {
     let channels = null;
     for (const track of microphoneTracks.keys()) {
@@ -53,6 +48,11 @@
     return channels;
   }
 
+  // Stereo capture is best-effort: if asking for stereo fails for ANY reason (a mono
+  // microphone, but also a device the system can only open in mono, or one briefly busy
+  // under load), fall back to the microphone Discord asked for. Being able to speak
+  // always wins over the stereo upgrade, so unmuting is never blocked. A real permission
+  // denial still rejects, because the plain request below rejects the same way.
   devices.getUserMedia = function (constraints) {
     if (!constraints?.audio) {
       return originalGetUserMedia.call(this, constraints);
@@ -62,10 +62,7 @@
       ? originalGetUserMedia.call(this, {
         ...constraints,
         audio: stereoConstraints(constraints.audio),
-      }).catch(error => {
-        if (!canFallback(error)) throw error;
-        return originalGetUserMedia.call(this, constraints);
-      })
+      }).catch(() => originalGetUserMedia.call(this, constraints))
       : originalGetUserMedia.call(this, constraints);
     return request.then(stream => {
       inputChannels();
@@ -78,10 +75,8 @@
 
   function applyMicrophoneConstraints(track, constraints) {
     if (!enabled) return originalApplyConstraints.call(track, constraints);
-    return originalApplyConstraints.call(track, stereoConstraints(constraints)).catch(error => {
-      if (!canFallback(error)) throw error;
-      return originalApplyConstraints.call(track, constraints);
-    });
+    return originalApplyConstraints.call(track, stereoConstraints(constraints))
+      .catch(() => originalApplyConstraints.call(track, constraints));
   }
 
   MediaStreamTrack.prototype.applyConstraints = function (constraints) {
