@@ -29,7 +29,7 @@ use profiles::{Profile, Profiles};
 use serde::{Deserialize, Serialize};
 use std::{
     cell::Cell,
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     env,
     ffi::c_void,
     path::{Path, PathBuf},
@@ -115,6 +115,8 @@ enum Command {
     SetVencord {
         enabled: bool,
     },
+    /// Opens the Allcords Discord invite in the member's browser.
+    JoinDiscord,
     ChooseBackground,
     ClearBackground,
     InspectAudio,
@@ -311,6 +313,10 @@ struct App {
     captures: HashMap<capture::Key, NativeCapture>,
     permission: Option<permissions::Key>,
     permission_queue: VecDeque<permissions::Key>,
+    /// Accounts the person allowed the microphone or camera for this session: a later
+    /// request from the same account is honored even when its tab is in the background, so
+    /// an ongoing call never loses the microphone when the person switches to another account.
+    granted: HashSet<(String, permissions::Kind)>,
     update: Option<(updater::Release, updater::Status)>,
     /// The live remote-support share, while the member keeps it open.
     support: Option<support::Session>,
@@ -356,6 +362,7 @@ impl App {
             captures: HashMap::new(),
             permission: None,
             permission_queue: VecDeque::new(),
+            granted: HashSet::new(),
             update: None,
             support: None,
         })
@@ -684,6 +691,12 @@ impl App {
                         .is_some_and(|tab| tab.generation == key.generation)
                 {
                     self.permission_queue.push_back(key);
+                } else if self.granted.contains(&(key.profile.clone(), key.kind)) {
+                    // Already allowed for this account earlier in the session: honor it even
+                    // now that its tab is in the background (a call renegotiating its
+                    // microphone), instead of denying in silence and leaving the member
+                    // unable to unmute. Only this exact account and kind is auto-allowed.
+                    self.resolve_permission(&key, true, false);
                 } else {
                     self.resolve_permission(&key, false, false);
                 }
@@ -967,7 +980,22 @@ impl App {
                     .is_some_and(|key| key.request == request)
                     && let Some(key) = self.permission.take()
                 {
+                    if allow {
+                        self.granted.insert((key.profile.clone(), key.kind));
+                    }
                     self.resolve_permission(&key, allow, remember);
+                }
+            }
+            Command::JoinDiscord => {
+                unsafe {
+                    ShellExecuteW(
+                        None,
+                        w!("open"),
+                        w!("https://discord.gg/alcds"),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        SW_SHOWNORMAL,
+                    );
                 }
             }
             Command::StartSupport => self.start_support(),
@@ -1380,6 +1408,7 @@ impl App {
             "Ce profil n’est plus ouvert."
         );
         self.stop_capture(&id, "Profil supprimé.");
+        self.granted.retain(|(profile, _)| profile != &id);
         let tab = self
             .tabs
             .get(&id)
@@ -1471,6 +1500,23 @@ impl App {
     /// recreating the active view (the account reloads once).
     fn set_vencord(&mut self, id: &str, enabled: bool) -> Result<()> {
         self.profiles.set_vencord(id, enabled)?;
+        if enabled {
+            // The very first time anyone turns extensions on, invite them to the
+            // Allcords Discord. A hint file keeps it to once, never on every toggle.
+            let hint = self.data_folder.join("discord-invite");
+            if !hint.exists() {
+                let _ = std::fs::write(&hint, b"1");
+                self.shell.invite_notice(
+                    crate::lang::pick(
+                        "Les extensions sont activées. Rejoins le serveur Discord d’Allcords : \
+                         entraide, nouveautés et idées de plugins.",
+                        "Extensions are on. Join the Allcords Discord server: help, news and \
+                         plugin ideas.",
+                    )
+                    .to_owned(),
+                );
+            }
+        }
         if self.tabs.contains_key(id) {
             self.retire(id);
             self.open(id.to_owned())?;

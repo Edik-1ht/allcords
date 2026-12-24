@@ -1557,6 +1557,9 @@ enum Action {
     Support,
     SupportStart,
     SupportStop,
+    /// Opens the Allcords Discord invite (the one-time banner shown when extensions
+    /// are turned on).
+    JoinDiscord,
 }
 /// Where the remote-support share is for the member.
 #[derive(Clone, PartialEq, Eq)]
@@ -2085,6 +2088,8 @@ struct Ui {
     notice: String,
     /// The notice is the Christmas greeting shown after an update.
     notice_festive: bool,
+    /// The notice invites joining the Allcords Discord: a Join button beside Later.
+    notice_invite: bool,
     rail_scroll: i32,
     home_scroll: i32,
     picker_scroll: i32,
@@ -2371,6 +2376,10 @@ impl Ui {
             }
             Action::Credit(index) => self.send(Command::OpenCredit { index }),
             Action::Sponsor => self.send(Command::OpenSponsor),
+            Action::JoinDiscord => {
+                self.send(Command::JoinDiscord);
+                self.set_popup(Popup::None);
+            }
             Action::Picker => self.set_popup(Popup::Picker),
             Action::Manage => {
                 if self.popup == Popup::Manage {
@@ -2547,6 +2556,7 @@ impl Ui {
                             )
                             .to_owned();
                             self.notice_festive = false;
+                            self.notice_invite = false;
                             self.set_popup(Popup::Notice);
                         } else {
                             self.proxy_error = true;
@@ -4578,7 +4588,13 @@ impl Ui {
                 self.dialog_buttons(c, area, "Supprimer");
             }
             Popup::Notice => {
-                let title = if self.notice_festive { "Merry Christmas!" } else { "Allcords" };
+                let title = if self.notice_festive {
+                    "Merry Christmas!"
+                } else if self.notice_invite {
+                    crate::lang::pick("Rejoins le Discord Allcords", "Join the Allcords Discord")
+                } else {
+                    "Allcords"
+                };
                 self.modal(c, area, title, None, true);
                 let footer = self.modal_footer(c, area);
                 let notice = self.notice.clone();
@@ -4588,13 +4604,33 @@ impl Ui {
                     14,
                     SOFT,
                 );
-                self.button(
-                    c,
-                    Area::new(area.right() - 116, footer.y + (footer.h - 36) / 2, 96, 36),
-                    if self.notice_festive { "Thanks!" } else { "Fermer" },
-                    Action::Cancel,
-                    true,
-                );
+                let by = footer.y + (footer.h - 36) / 2;
+                if self.notice_invite {
+                    self.styled_button(
+                        c,
+                        Area::new(area.right() - 322, by, 100, 36),
+                        None,
+                        crate::lang::pick("Plus tard", "Later"),
+                        Action::Cancel,
+                        Style::Ghost,
+                    );
+                    self.styled_button(
+                        c,
+                        Area::new(area.right() - 212, by, 192, 36),
+                        None,
+                        crate::lang::pick("Rejoindre le Discord", "Join the Discord"),
+                        Action::JoinDiscord,
+                        Style::Primary,
+                    );
+                } else {
+                    self.button(
+                        c,
+                        Area::new(area.right() - 116, by, 96, 36),
+                        if self.notice_festive { "Thanks!" } else { "Fermer" },
+                        Action::Cancel,
+                        true,
+                    );
+                }
             }
             Popup::None => {}
         }
@@ -5761,6 +5797,7 @@ impl NativeShell {
             typing_surrogate: None,
             notice: String::new(),
             notice_festive: false,
+            notice_invite: false,
             rail_scroll: 0,
             home_scroll: 0,
             picker_scroll: 0,
@@ -5993,6 +6030,23 @@ impl NativeShell {
             state.dismiss_popup();
         }
         state.notice_festive = false;
+        state.notice_invite = false;
+        state.notice = message;
+        state.set_popup(Popup::Notice);
+        drop(state);
+        self.invalidate();
+    }
+    /// Invites the member to join the Allcords Discord, with a Join button beside Later.
+    /// Shown once, the first time extensions are turned on.
+    pub fn invite_notice(&self, message: String) {
+        let Ok(mut state) = self.state.try_borrow_mut() else {
+            return;
+        };
+        if matches!(state.popup, Popup::Permission | Popup::Share) {
+            state.dismiss_popup();
+        }
+        state.notice_festive = false;
+        state.notice_invite = true;
         state.notice = message;
         state.set_popup(Popup::Notice);
         drop(state);

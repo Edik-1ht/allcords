@@ -8,7 +8,7 @@ use webview2_com::{
 };
 use windows::core::{Interface, PWSTR};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Microphone,
     Camera,
