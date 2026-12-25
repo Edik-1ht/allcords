@@ -76,17 +76,17 @@ const FAINT: u32 = 0x959595;
 /// Text drawn on white surfaces.
 const INK: u32 = 0x080808;
 /// The one colour in the palette: what cannot be undone, and what went wrong.
-const DANGER: u32 = 0xe0707a;
-/// The accent: the koi's own coat, taken from the fish that swims on allcords.com.
-/// It marks the one action that matters on a screen, never a whole surface.
-const ACCENT: u32 = 0xe8c77b;
+const DANGER: u32 = 0xb4b4b4;
+/// The accent: pure monochrome. It marks the one action that matters on a
+/// screen, never a whole surface. (Noir et blanc : plus d'or.)
+const ACCENT: u32 = 0xf2f2f2;
 /// A touch brighter, for the moment the pointer is on it.
-const ACCENT_LIT: u32 = 0xffe6a7;
+const ACCENT_LIT: u32 = 0xffffff;
 /// The deep of that coat: text and icons laid on the accent.
-const ACCENT_INK: u32 = 0x201807;
-/// L'or métallique de la charte : les filets et les bordures qui portent
-/// l'accent sans l'allumer.
-const ACCENT_DEEP: u32 = 0xd4af37;
+const ACCENT_INK: u32 = 0x141414;
+/// Le filet gris de la charte : les bordures qui portent l'accent sans
+/// l'allumer.
+const ACCENT_DEEP: u32 = 0x8f8f8f;
 /// Buttons, fields and small blocks.
 const RADIUS: f32 = 9.0;
 /// Cards, dialogs and the big panels: visibly rounder than the controls inside.
@@ -157,6 +157,12 @@ mod frames {
     /// for snow and twinkling lights, and costs a third of what a 75 or 144 Hz
     /// screen would ask for.
     const FRAME_GAP: std::time::Duration = std::time::Duration::from_millis(33);
+    /// Les animations d'interface (défilement, survols) : une cadence RÉGULIÈRE
+    /// vaut mieux qu'un débit maximal inégal. Viser chaque image sur un écran
+    /// 144 Hz laissait le rendu (~10-13 ms) déborder du budget de 7 ms, donc les
+    /// images tombaient de façon irrégulière et ça saccadait. En en sautant une
+    /// sur deux, la cadence est tenue et régulière (≈72 i/s), donc fluide.
+    const INTERFACE_GAP: std::time::Duration = std::time::Duration::from_millis(12);
 
     fn run() {
         let mut posted = std::time::Instant::now() - FRAME_GAP;
@@ -172,7 +178,8 @@ mod frames {
             // Still on the screen's own beat, but only every second or third one:
             // a whole refresh is skipped rather than half a frame drawn late.
             let now = std::time::Instant::now();
-            if CAPPED.load(Ordering::Relaxed) && now.duration_since(posted) < FRAME_GAP {
+            let gap = if CAPPED.load(Ordering::Relaxed) { FRAME_GAP } else { INTERFACE_GAP };
+            if now.duration_since(posted) < gap {
                 continue;
             }
             posted = now;
@@ -1632,14 +1639,16 @@ mod koi {
         (157.0, 55.0), (211.0, 47.0), (267.0, 37.0), (318.0, 26.0),
         (367.0, 15.0), (399.0, 9.0), (428.0, 10.0),
     ];
-    /// La robe dorée, puis la crème : du creux le plus sombre au reflet.
+    /// La robe, du creux le plus sombre au reflet. Noir et blanc : deux nuances
+    /// d'argent (la première un peu plus claire) pour garder les deux carpes
+    /// distinctes sans la moindre couleur.
     const COATS: [[u32; 4]; 2] = [
-        [0x37280e, 0x94702b, 0xeac675, 0xffe6aa],
-        [0x221f1a, 0x756c59, 0xdcd3bc, 0xfff9e6],
+        [0x2a2a2a, 0x737373, 0xc8c8c8, 0xe6e6e6],
+        [0x1f1f1f, 0x6c6c6c, 0xd3d3d3, 0xf8f8f8],
     ];
     /// Pas d'échantillonnage du corps, comme dans le script. À 9 le poisson se
     /// lisait en points épars au lieu d'un corps.
-    const STRIDE: f32 = 6.0;
+    const STRIDE: f32 = 8.0;
 
     fn clamp(v: f32) -> f32 { v.clamp(0.0, 1.0) }
     fn smooth(v: f32) -> f32 { let v = clamp(v); v * v * (3.0 - 2.0 * v) }
@@ -1817,10 +1826,10 @@ mod koi {
     }
 
 
-    /// Les cent quatre-vingts poussières en suspension du script.
+    /// Les poussières en suspension du script (allégées pour la fluidité).
     pub fn drift(out: &mut Vec<(f32, f32, f32, u32)>, view: super::Area, t: f32, scale: f32) {
         let phase = (t / LOOP).fract() * TAU;
-        for i in 0..180u32 {
+        for i in 0..120u32 {
             // Le script tire les positions une fois sur 1080 × 1119 ; on hache
             // l'indice pour obtenir la même dispersion, stable au lancement.
             let x = noise(i * 3 + 1) * view.w as f32;
@@ -1849,7 +1858,7 @@ mod koi {
         if variant == 1 {
             super::mix(base, ink(0, light), patch * 0.68)
         } else {
-            super::mix(base, 0x6a250d, patch * 0.48)
+            super::mix(base, 0x373737, patch * 0.48)
         }
     }
 
@@ -1912,15 +1921,17 @@ mod koi {
                 let patch = if dot.patch > 0.0 { dot.patch } else { flecks(dot.s, dot.n, self.variant) };
                 let (x, y) = place(self.at(dot.s, dot.n));
                 let color = (alpha << 24) | (tone(self.variant, dot.light, patch) & 0xffffff);
-                out.push((x, y, (dot.size * scale).max(0.6), color));
+                // Moins de grains (STRIDE plus large) mais un peu plus gros :
+                // la peau garde la même densité à l'œil, pour bien moins de coût.
+                out.push((x, y, (dot.size * scale * 1.3).max(0.7), color));
             }
             // L'oeil et son reflet, de chaque côté de la tête.
-            let eye = if self.variant == 0 { 0xbf8745 } else { 0xbfb597 };
+            let eye = if self.variant == 0 { 0x909090 } else { 0xb4b4b4 };
             for side in [-1.0f32, 1.0] {
                 let (x, y) = place(self.at(34.0, side * 33.0));
                 out.push((x, y, (2.6 * scale).max(1.2), (alpha << 24) | eye));
                 let (x, y) = place(self.at(29.0, side * 34.0));
-                out.push((x, y, (1.2 * scale).max(0.6), (alpha << 24) | 0xffe5b2));
+                out.push((x, y, (1.2 * scale).max(0.6), (alpha << 24) | 0xe6e6e6));
             }
         }
 
@@ -1929,13 +1940,17 @@ mod koi {
         /// de plus en plus larges et de plus en plus transparents, ce qui donne
         /// le même éclaircissement sur une eau aussi sombre.
         pub fn glow(&self, out: &mut Vec<(f32, f32, f32, u32)>, place: impl Fn((f32, f32)) -> (f32, f32), scale: f32) {
-            let warm = if self.variant == 0 { 0x58300f } else { 0x443d2a };
+            // Halo argenté (ex-« chaud ») : la lueur de l'orbe, en noir et blanc.
+            let warm = if self.variant == 0 { 0x606060 } else { 0x565656 };
+            // La lueur cesse de grossir au-delà d'une certaine taille : en plein
+            // écran, de gros disques translucides coûtaient bien trop cher.
+            let gscale = scale.min(1.8);
             for (s, gain) in [(53.0f32, 0.85f32), (111.0, 1.0), (174.0, 0.74), (234.0, 0.42)] {
                 let (x, y) = place(self.at(s, 0.0));
-                for ring in 0..7 {
-                    let q = ring as f32 / 6.0;
-                    let radius = (28.0 + 150.0 * q) * scale;
-                    let alpha = (0x46 as f32 * gain * (1.0 - q).powi(2)) as u32;
+                for ring in 0..5 {
+                    let q = ring as f32 / 4.0;
+                    let radius = (28.0 + 150.0 * q) * gscale;
+                    let alpha = (0x4e as f32 * gain * (1.0 - q).powi(2)) as u32;
                     if alpha > 1 {
                         out.push((x, y, radius, (alpha << 24) | warm));
                     }
@@ -1947,8 +1962,8 @@ mod koi {
         pub fn wake(&self, out: &mut Vec<(f32, f32, f32, u32)>, place: impl Fn((f32, f32)) -> (f32, f32), scale: f32, alpha: u32) {
             let heading = self.phase - 1.13 + self.variant as f32 * PI;
             let radius = RADIUS + 13.0 * (2.0 * self.phase + 0.5).sin();
-            for j in 0..64 {
-                let q = j as f32 / 64.0;
+            for j in 0..40 {
+                let q = j as f32 / 40.0;
                 let grain = (j as f32 * 64.7 + self.variant as f32 * 10.0).sin();
                 let bend = heading - 1.73 - q * 0.84;
                 let spread = (19.0 + q * 51.0) * grain;
@@ -3190,9 +3205,9 @@ impl Ui {
             }
         }
         let hovered = self.hovered(&Action::Radial, plus);
-        c.circle(plus, if hovered || self.radial { ACCENT } else { 0x1d1b16 });
+        c.circle(plus, if hovered || self.radial { ACCENT } else { 0x1b1b1b });
         c.outline(plus, mix(ACCENT_DEEP, ACCENT_LIT, t), plus.h as f32 / 2.0);
-        let ink = if hovered || self.radial { 0xff110f09 } else { 0xff000000 | ACCENT };
+        let ink = if hovered || self.radial { 0xff141414 } else { 0xff000000 | ACCENT };
         let turn = (45.0 * t).to_radians();
         let (cx, cy) = (
             plus.x as f32 + plus.w as f32 / 2.0,
@@ -3559,7 +3574,7 @@ impl Ui {
                 &format!("pick:{}", profile.id),
                 if selected { 2.0 } else if hovered { 1.0 } else { 0.0 },
             );
-            let background = if t <= 1.0 { mix(SURFACE, 0x222222, t) } else { mix(0x222222, 0x342c1c, t - 1.0) };
+            let background = if t <= 1.0 { mix(SURFACE, 0x222222, t) } else { mix(0x222222, 0x2d2d2d, t - 1.0) };
             if t > 0.01 {
                 c.fill_round(row, background, 10.0);
             }
@@ -3990,11 +4005,30 @@ impl Ui {
             }
         }
         y = hero.bottom() + 14;
+        // Bandeau du haut : le conseil à gauche, les Statistiques à droite —
+        // toujours visibles, sans avoir à descendre jusqu'en bas.
+        let stats_w = 300;
+        let band_gap = 14;
+        if inner_w >= 780 {
+            let conseil_w = inner_w - stats_w - band_gap;
+            let after = self.home_sponsor(c, left, y, conseil_w);
+            if after > y {
+                let band_h = after - 40 - y;
+                self.home_stats(c, left + conseil_w + band_gap, y, stats_w, band_h);
+                y = after;
+            } else {
+                self.home_stats(c, left + conseil_w + band_gap, y, stats_w, 132);
+                y += 172;
+            }
+        } else {
+            let after = self.home_sponsor(c, left, y, inner_w);
+            let sy = if after > y { after } else { y };
+            y = self.home_stats(c, left, sy, inner_w, 132) + 40;
+        }
         if !empty {
             y = self.home_directory(c, view, left, y, inner_w);
         }
         y += 24;
-        y = self.home_sponsor(c, left, y, inner_w);
         y = self.home_guide(c, left, y, inner_w);
         y += pad;
         c.restore(saved);
@@ -4094,7 +4128,7 @@ impl Ui {
                 } else {
                     // A distinct, stable cover for accounts without an avatar.
                     let seed = hash_of(&profile.id);
-                    let base = [0x362b18, 0x242323, 0x29251e, 0x1b1b1b][seed as usize % 4];
+                    let base = [0x2b2b2b, 0x242323, 0x29251e, 0x1b1b1b][seed as usize % 4];
                     c.fill_round(cover, base, radius);
                     let offset = (seed % 35) as i32;
                     for i in 0..10 {
@@ -4809,6 +4843,123 @@ impl Ui {
         }
         });
         y + rows * card_h + (rows - 1) * gap + 30
+    }
+    /// Carte Statistiques compacte, toujours visible en haut à droite de
+    /// l'accueil : le total de comptes, une courbe d'ambiance, puis les comptes
+    /// ouverts (chargés) et non lus. Noir et blanc, dans le style de l'image.
+    /// Les chiffres sont des données réelles. Renvoie le bas de la carte.
+    fn home_stats(&self, c: &Canvas, x: i32, y: i32, w: i32, h: i32) -> i32 {
+        let pick = crate::lang::pick;
+        let card = Area::new(x, y, w, h);
+        c.fill_round(card, SURFACE, CARD_RADIUS);
+        c.outline(card, BORDER, CARD_RADIUS);
+        let pad = 16;
+        let total = self.profiles.len();
+        let open = self.profiles.iter().filter(|p| self.loaded.contains(&p.id)).count();
+        let unread = self
+            .profiles
+            .iter()
+            .filter(|p| self.unread.get(&p.id).is_some_and(|n| *n > 0))
+            .count();
+        // Titre « Statistiques » précédé d'un petit glyphe à barres.
+        let gy = card.y + 14;
+        for (i, (bh, off)) in [(7, 9), (11, 5), (14, 2)].into_iter().enumerate() {
+            c.fill_round(Area::new(card.x + pad + i as i32 * 6, gy + off, 4, bh), TEXT, 1.5);
+        }
+        c.text(
+            Area::new(card.x + pad + 24, card.y + 13, w - pad - 24, 20),
+            pick("Statistiques", "Statistics"),
+            15,
+            TEXT,
+            true,
+            false,
+        );
+        // Grand nombre : le total de comptes, avec son libellé à côté.
+        let number = total.to_string();
+        let num_y = card.y + 34;
+        c.title(Area::new(card.x + pad, num_y, w - 2 * pad, 36), &number, 30, TEXT);
+        let num_w = c.measure(&number, 30, Weight::Bold);
+        c.text(
+            Area::new(card.x + pad + num_w + 8, num_y + 11, 70, 16),
+            pick("comptes", "profiles"),
+            12,
+            MUTED,
+            false,
+            false,
+        );
+        // Courbe d'ambiance à droite du nombre : un dégradé de gris qui
+        // s'éclaire vers la droite, comme sur l'image. Décor, pas des données.
+        let wx = card.x + pad + num_w + 8 + 56;
+        let chart = Area::new(wx, num_y + 1, card.right() - pad - wx, 28);
+        if chart.w > 24 {
+            let left = chart.x as f32;
+            let width = chart.w as f32;
+            let base = chart.bottom() as f32 - 1.0;
+            let mid = chart.y as f32 + chart.h as f32 * 0.52;
+            let amp = chart.h as f32 * 0.38;
+            let wave = |t: f32| -> f32 {
+                let p = t * std::f32::consts::TAU;
+                mid - ((p * 0.9 - 0.6).sin() * 0.62 + (p * 1.9 + 0.4).sin() * 0.30) * amp
+            };
+            let steps = 40usize;
+            let mut fill: Vec<(f32, f32)> = (0..=steps)
+                .map(|i| {
+                    let t = i as f32 / steps as f32;
+                    (left + t * width, wave(t))
+                })
+                .collect();
+            fill.push((chart.right() as f32, base));
+            fill.push((left, base));
+            c.polygon(&fill, 0x26ffffff);
+            let dots: Vec<(f32, f32, f32, u32)> = (0..=steps)
+                .map(|i| {
+                    let t = i as f32 / steps as f32;
+                    let s = (0x7a as f32 + t * (0xff - 0x7a) as f32) as u32;
+                    (left + t * width, wave(t), 1.5, 0xff000000 | (s << 16) | (s << 8) | s)
+                })
+                .collect();
+            c.dots(&dots);
+        }
+        // Deux tuiles en bas : comptes ouverts et non lus, avec leur icône.
+        let tile_h = 40;
+        let tiles_y = card.bottom() - pad - tile_h + 2;
+        let tile_w = (w - 2 * pad - 10) / 2;
+        for (i, (label, value)) in
+            [(pick("ouvert", "open"), open), (pick("non lu", "unread"), unread)].iter().enumerate()
+        {
+            let t = Area::new(card.x + pad + i as i32 * (tile_w + 10), tiles_y, tile_w, tile_h);
+            c.fill_round(t, RAISED, 10.0);
+            // Un éclair pour « ouvert », une bulle pour « non lu » (dessinés).
+            let gx = t.x as f32 + 12.0;
+            let giy = t.y as f32 + 11.0;
+            if i == 0 {
+                let bolt = [
+                    (gx + 7.0, giy),
+                    (gx + 1.0, giy + 8.0),
+                    (gx + 5.0, giy + 8.0),
+                    (gx + 3.0, giy + 15.0),
+                    (gx + 11.0, giy + 5.0),
+                    (gx + 6.0, giy + 5.0),
+                ];
+                c.polygon(&bolt, 0xffdadada);
+            } else {
+                c.fill_round(Area::new(t.x + 11, t.y + 11, 14, 11), 0xdadada, 4.0);
+                let tail = [(gx + 2.0, giy + 10.0), (gx + 2.0, giy + 15.0), (gx + 7.0, giy + 10.0)];
+                c.polygon(&tail, 0xffdadada);
+                c.fill_round(Area::new(t.x + 14, t.y + 15, 7, 2), INK, 1.0);
+            }
+            c.write(
+                Area::new(t.x + 30, t.y + 6, t.w - 38, 22),
+                &value.to_string(),
+                17,
+                TEXT,
+                Weight::Semibold,
+                Align::Left,
+                false,
+            );
+            c.text(Area::new(t.x + 30, t.bottom() - 18, t.w - 38, 14), label, 11, MUTED, false, false);
+        }
+        y + h
     }
     /// The second line of a home profile card.
     fn card_detail(&self, profile: &Profile) -> String {
@@ -6196,7 +6347,12 @@ unsafe extern "system" fn window_proc(
                             perf::animation_frame(false);
                         }
                         if ui.animating || ui.festive_live == Some(true) {
-                            frames::start(hwnd, !ui.animating);
+                            // L'orbe de l'accueil tourne à la cadence régulière de
+                            // l'interface (≈72 i/s) : capée à 30 elle paraissait
+                            // saccadée sur un écran haute fréquence. La neige des
+                            // pages Discord garde ses 30 i/s, discrète et économe.
+                            let capped = !ui.animating && ui.koi_area.is_none();
+                            frames::start(hwnd, capped);
                             let _ = KillTimer(Some(hwnd), ANIMATION_TIMER);
                             let _ = KillTimer(Some(hwnd), FESTIVE_TIMER);
                         } else if ui.spinner_area.is_some() {
