@@ -1,4 +1,4 @@
-/* Golden Koi — fond animé. Port en canvas de la scène Python d'origine.
+/* Silver Koi — fond animé. Port en canvas de la scène Python d'origine.
    Deux carpes tournent sur un anneau, dessinées en caractères ASCII.
    Le fond se met en pause hors écran, en arrière-plan et si la personne
    a demandé moins d'animations. */
@@ -11,8 +11,8 @@
   var LOOP = 15, TAU = Math.PI * 2, RADIUS = 286;
   var RAMP = '.:-=+*%#@';
   var PALETTES = [
-    [[45, 20, 10], [152, 74, 29], [236, 156, 67], [255, 230, 170]],
-    [[34, 31, 26], [117, 108, 89], [220, 211, 188], [255, 249, 230]]
+    [[16, 16, 16], [92, 92, 92], [176, 176, 176], [244, 244, 244]],
+    [[22, 22, 22], [84, 84, 84], [156, 156, 156], [226, 226, 226]]
   ];
   var PROFILE = [[0, 0], [8, 21], [25, 36], [57, 49], [105, 56], [157, 55],
                  [211, 47], [267, 37], [318, 26], [367, 15], [399, 9], [428, 10]];
@@ -238,13 +238,13 @@
       var bend = heading - 1.73 - q * 0.84, spread = (19 + q * 51) * noise;
       var r = radius + spread + 13 * Math.sin(3 * phase - q * 7 + j * 0.23);
       var level = (0.08 + 0.19 * Math.pow(1 - q, 2)) * (0.73 + 0.27 * Math.sin(5 * phase + j));
-      ctx.fillStyle = rgb(mix([4, 9, 12], pal[2], level));
+      ctx.fillStyle = rgb(mix([8, 8, 9], pal[2], level));
       ctx.beginPath();
       ctx.arc(CX + r * Math.cos(bend), CY + r * Math.sin(bend), j % 13 ? 1 : 2, 0, TAU);
       ctx.fill();
     }
     if (!glow) return;
-    var tint = this.variant === 0 ? [255, 150, 40] : [220, 205, 170], spots = [[53, .85], [111, 1], [174, .74], [234, .42]];
+    var tint = this.variant === 0 ? [235, 235, 235] : [200, 200, 205], spots = [[53, .85], [111, 1], [174, .74], [234, .42]];
     ctx.globalCompositeOperation = 'lighter';
     for (var k = 0; k < spots.length; k++) {
       var pt = this.pose(phase, spots[k][0], heading, radius), g = spots[k][1];
@@ -267,8 +267,8 @@
   }
   var water = (function () {
     var g = sctx.createRadialGradient(CX, CY * 0.98, 0, CX, CY * 0.98, 560);
-    g.addColorStop(0, 'rgb(6,15,21)');
-    g.addColorStop(1, 'rgb(2,5,8)');
+    g.addColorStop(0, 'rgb(13,13,14)');
+    g.addColorStop(1, 'rgb(4,4,5)');
     return g;
   })();
 
@@ -280,7 +280,7 @@
       var p = motes[i];
       var x = p[0] + 12 * Math.sin(phase + p[2]), y = p[1] + 16 * Math.cos(phase + p[2] * 2);
       var b = 0.11 + 0.28 * p[3] * (0.7 + 0.3 * Math.sin(3 * phase + p[2]));
-      sctx.fillStyle = rgb(mix([4, 9, 14], [105, 118, 110], b));
+      sctx.fillStyle = rgb(mix([8, 8, 9], [120, 120, 122], b));
       sctx.beginPath(); sctx.arc(x, y, p[3] > 0.98 ? 2 : 1, 0, TAU); sctx.fill();
     }
     for (i = 0; i < fish.length; i++) fish[i].water(sctx, phase, glow);
